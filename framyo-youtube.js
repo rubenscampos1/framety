@@ -145,7 +145,7 @@ function criarYoutube({ loja, fio }) {
   }
   function origemAutorizada(id) {
     const y = Y(), k = chave(id);
-    if (y.origens?.[k]) return true;
+    if (y.origens?.[k] || y.manuais?.[k]) return true;
     // Compatibilidade com uploads concluídos pelo FramePlus antes desta regra.
     return (D().envios || []).some(e => e.arquivo_id === String(id));
   }
@@ -199,6 +199,8 @@ function criarYoutube({ loja, fio }) {
     if (stack) {
       filhos = (await fio.tudo(`${prefix}/version_stacks/${enc(stack.id)}/children`)).filter(x => x.type === 'file')
         .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+      const ordem = (D().ordem_pilhas || {})[stack.id];
+      if (ordem) { const pos = new Map(ordem.map((x, i) => [x, i])); filhos = filhos.map((x, i) => [x, pos.has(x.id) ? pos.get(x.id) : ordem.length + i]).sort((a, b) => a[1] - b[1]).map(p => p[0]); }
       const head = stack.head_version?.id;
       if (!head || !filhos.some(x => x.id === head)) throw erro(409, 'Aguardando a pilha do Frame.io estabilizar.');
       if (f.id !== head) f = (await fio.api('GET', `${prefix}/files/${enc(head)}?include=media_links.original`)).data;
@@ -212,7 +214,10 @@ function criarYoutube({ loja, fio }) {
   }
   async function registrar(id) {
     const d = await descrever(id);
-    if (!d || !(Date.parse(d.criado_em) >= Date.parse(seguranca().inicio))) return null;
+    if (!d) return null;
+    // Vídeo de antes do início do espelho só entra se alguém pediu ("Gerar link do YouTube").
+    const manual = d.aliases.some(a => Y().manuais?.[chave(a)]);
+    if (!manual && !(Date.parse(d.criado_em) >= Date.parse(seguranca().inicio))) return null;
     const y = Y(), ids = [...new Set(d.aliases.map(a => y.aliases[chave(a)]).filter(Boolean))];
     if (ids.length > 1 || ids.some(id => !y.registros[id] || y.registros[id].desejado?.pilha && y.registros[id].desejado.pilha !== d.pilha))
       throw erro(409, 'Arquivos de vínculos diferentes foram reunidos. Sincronização bloqueada para revisão; nenhum vídeo será apagado.');
@@ -230,6 +235,7 @@ function criarYoutube({ loja, fio }) {
     r.pendente = r.pendente || !anterior || JSON.stringify(anterior) !== JSON.stringify(persistente);
     if (mudouTitulo) r.titulo_pendente = true;
     r.desejado = persistente; r.projeto = d.projeto;
+    if (manual) r.manual = true;
     await loja.salvar();
     return { r, d };
   }
@@ -333,7 +339,7 @@ function criarYoutube({ loja, fio }) {
         `https://youtu.be/${r.atual.id}` !== up.substitui.url))
       throw erro(409, 'O link anterior do YouTube mudou durante o envio. A versão anterior foi preservada para revisão.');
     if (up.protocolo !== 2 || !up.origem || !(Date.parse(up.iniciado_em) >= Date.parse(g.inicio)) ||
-        !(Date.parse(up.origem.criado_em) >= Date.parse(g.inicio)) || !up.sessao || !sessaoValida(up.sessao))
+        (!up.manual && !(Date.parse(up.origem.criado_em) >= Date.parse(g.inicio))) || !up.sessao || !sessaoValida(up.sessao))
       throw erro(409, 'Upload sem origem e sessão próprias verificáveis. Nenhum vínculo foi adotado.');
     const v = await video(id); conferir(v, ref);
     if (!(Date.parse(v.snippet?.publishedAt) >= Date.parse(g.inicio)) ||
@@ -445,7 +451,7 @@ function criarYoutube({ loja, fio }) {
           if (!r.upload) {
             if (!d.fonte || !(d.tamanho > 0)) throw erro(409, 'Aguardando original disponível no Frame.io.');
             r.upload = { id: crypto.randomUUID(), arquivo: d.arquivo, tamanho: d.tamanho, tipo: d.tipo,
-              protocolo: 2, iniciado_em: new Date().toISOString(),
+              protocolo: 2, iniciado_em: new Date().toISOString(), manual: !!r.manual,
               origem: { conta: d.conta, projeto: d.projeto, pilha: d.pilha, criado_em: d.criado_em },
               titulo: titulo(d.nome, d.versao), canal: y.canal.id,
               // A substituição nasce do link já vinculado à pilha no FramePlus, nunca de busca por título no canal.
@@ -541,6 +547,8 @@ function criarYoutube({ loja, fio }) {
     return exclusivo(async () => {
       const { r, up } = exigirLease(u, rid, body);
       up.lease.ate = Date.now() + 600000;
+      // quanto já foi (para a barrinha no FramePlus)
+      if (Number.isFinite(Number(body.offset))) up.recebido = Math.max(0, Math.min(Number(up.tamanho) || 0, Number(body.offset)));
       if (body.concluir) {
         const st = await situacao(up);
         if (!st.id) throw erro(409, 'O YouTube ainda não confirmou todos os bytes.');
@@ -556,6 +564,40 @@ function criarYoutube({ loja, fio }) {
     if (!permitido(u, r.projeto)) throw erro(403, 'Sem acesso a este projeto.');
     // A pilha aponta para a cópia atual; uma versão antiga nunca herda o link da nova.
     return { url: r.atual?.arquivo === id ? `https://youtu.be/${r.atual.id}` : null };
+  }
+  // Situação de um vídeo para o menu do botão direito: link, fila, enviando (com %).
+  function situacaoArquivo(u, id) {
+    const y = Y(), r = y.registros[y.aliases[chave(id)]];
+    if (r && !permitido(u, r.projeto)) throw erro(403, 'Sem acesso a este projeto.');
+    const naEntrada = !!y.entrada[chave(id)] || (r && r.desejado && [r.desejado.arquivo, r.desejado.pilha].some(x => x && y.entrada[chave(x)]));
+    const base = { ativo: !!y.ativo && !!auth().refresh_token, url: r?.atual ? `https://youtu.be/${r.atual.id}` : null,
+      desatualizado: !!(r?.atual && r.desejado && r.atual.arquivo !== r.desejado.arquivo), erro: r?.erro || (naEntrada ? y.entrada[chave(id)]?.erro : null) || null };
+    if (!r || r.arquivado) return { ...base, estado: naEntrada ? 'na_fila' : 'sem' };
+    if (r.upload) {
+      const enviando = !!(r.upload.lease && r.upload.lease.ate > Date.now());
+      return { ...base, estado: enviando ? 'enviando' : 'na_fila', progresso: r.upload.tamanho ? Math.min(1, (r.upload.recebido || 0) / r.upload.tamanho) : 0 };
+    }
+    if (r.pendente || naEntrada) return { ...base, estado: 'na_fila' };
+    if (r.atual && !r.atual.processado) return { ...base, estado: 'processando' };
+    return { ...base, estado: r.atual ? 'pronto' : 'sem' };
+  }
+  // "Gerar link do YouTube" para um vídeo antigo (de antes do espelho começar).
+  async function gerar(u, id) {
+    const y = Y();
+    if (!y.ativo || !auth().refresh_token) throw erro(409, 'O envio para o YouTube está desligado (Admin › YouTube).');
+    if (u.marketing && !u.admin) throw erro(403, 'Marketing não envia vídeos para o YouTube.');
+    const d = await descrever(id);
+    if (!d) throw erro(400, 'Só vídeos vão para o YouTube.');
+    if (!permitido(u, d.projeto)) throw erro(403, 'Sem acesso a este projeto.');
+    return exclusivo(async () => {
+      const manuais = y.manuais || (y.manuais = {}), origens = y.origens || (y.origens = {});
+      for (const a of d.aliases) manuais[chave(a)] = { por: u.id, em: new Date().toISOString() };
+      origens[chave(d.arquivo)] = origens[chave(d.arquivo)] || { arquivo: d.arquivo, conta: fio.conta(), via: 'manual', usuario_id: u.id, em: new Date().toISOString() };
+      y.entrada[chave(d.arquivo)] = { arquivo: d.arquivo, conta: fio.conta(), em: Date.now(), tentar_em: Date.now() };
+      await loja.salvar();
+      avisos.emit('trabalho');
+      return situacaoArquivo(u, d.arquivo);
+    });
   }
   async function aguardarLink(u, id, atual, signal) {
     const primeiro = linkArquivo(u, id);
@@ -591,7 +633,7 @@ function criarYoutube({ loja, fio }) {
     if (signal.aborted) return {};
     return { ...(await trabalhar(u)), espera: 1 };
   }
-  return { Y, auth, estado, avisosPara, linkArquivo, aguardarLink, exclusivo, credenciais, trocar, api, ativarCanal, autorizar, enfileirar, trabalhar, trabalharEsperando, atualizarLease, recuperar, registrar, limparFila,
+  return { Y, auth, estado, avisosPara, linkArquivo, situacaoArquivo, gerar, aguardarLink, exclusivo, credenciais, trocar, api, ativarCanal, autorizar, enfileirar, trabalhar, trabalharEsperando, atualizarLease, recuperar, registrar, limparFila,
     async mudou(id) {
       if (!origemAutorizada(id)) return;
       // Renomear/mover termina assim que a fila durável é gravada. A conversa
@@ -615,6 +657,12 @@ function montarYoutube({ r, loja, fio, autenticar, soAdmin, envolve, pagina, url
       if (!res.destroyed) res.json(req.query.acompanhar === '1' ? { ...link, acompanhamento: true } : link);
     } finally { res.removeListener('close', cancelar); }
   }));
+  r.get('/youtube/arquivos/:id/situacao', autenticar, (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try { res.json(yt.situacaoArquivo(req.usuario, String(req.params.id))); }
+    catch (e) { res.status(e.status || 500).json({ erro: e.message }); }
+  });
+  r.post('/youtube/arquivos/:id/gerar', autenticar, envolve(async (req, res) => res.json(await yt.gerar(req.usuario, String(req.params.id)))));
   r.put('/youtube/cliente', autenticar, soAdmin, envolve(async (req, res) => yt.exclusivo(async () => {
     const id = String(req.body.client_id || '').trim(), secret = String(req.body.client_secret || '').trim();
     if (!id.endsWith('.apps.googleusercontent.com') || !secret) throw erro(400, 'Preencha o Client ID e o Client Secret do Google.');

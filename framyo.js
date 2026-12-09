@@ -1097,11 +1097,19 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
   }));
 
   // Versões de uma pilha, da mais antiga (v1) para a mais nova.
+  // v1, v2… pela data de envio; se a pilha foi reordenada pelo FramePlus, pela ordem escolhida
+  // (vídeo que entrou depois vai para o fim, como versão mais nova).
+  function ordenarVersoes(pilha, arquivos) {
+    const porData = arquivos.slice().sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+    const ordem = (D().ordem_pilhas || {})[pilha];
+    if (!ordem) return porData;
+    const pos = new Map(ordem.map((x, i) => [x, i]));
+    return porData.map((x, i) => [x, pos.has(x.id) ? pos.get(x.id) : ordem.length + i]).sort((a, b) => a[1] - b[1]).map((p) => p[0]);
+  }
   r.get('/versoes/:id', autenticar, envolve(async (req, res) => {
     const conta = fio.conta();
     const lista = await fio.tudo(`/accounts/${conta}/version_stacks/${encodeURIComponent(req.params.id)}/children?include=media_links.thumbnail,creator`);
-    const versoes = lista.filter((x) => x.type === 'file')
-      .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+    const versoes = ordenarVersoes(req.params.id, lista.filter((x) => x.type === 'file'))
       .map((x, i) => Object.assign(item(x), { numero: i + 1, criado_em: x.created_at,
                                               criador: x.creator ? x.creator.name || x.creator.email : null }));
     res.json({ versoes });
@@ -1314,6 +1322,7 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
       const p = await fio.api('POST', `/accounts/${conta}/folders/${orig.parent_id}/version_stacks`,
                               { data: { file_ids: [base, novo] } });
       pilha = p.data && p.data.id;
+      if (pilha) await levarLinksParaPilha(orig.project_id, base, pilha).catch((e) => console.error('[framyo] links → pilha:', e.message));
       if (pilha && D().responsaveis[base]) {
         D().responsaveis[pilha] = D().responsaveis[base];
         delete D().responsaveis[base];
@@ -1406,6 +1415,7 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
   }));
 
   // ── links de revisão (shares) ───────────────────────────────────────────────
+  const rota_projeto = (req) => (req.baseUrl !== undefined && /\/projetos\//.test(req.originalUrl || '') ? String(req.params.id) : null);
   const link = (s) => ({
     id: s.id, nome: s.name || '', url: s.short_url || null, ativo: s.enabled !== false, acesso: s.access || 'public',
     senha: !!s.passphrase, expira_em: s.expiration || null, comentarios: s.commenting_enabled !== false,
@@ -1453,12 +1463,14 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
   }));
 
   r.post('/projetos/:id/links', autenticar, envolve(async (req, res) => {
+    esquecerLinks(rota_projeto(req));
     const s = (await fio.api('POST', `/accounts/${fio.conta()}/projects/${encodeURIComponent(req.params.id)}/shares`,
                              { data: camposDoLink(req.body || {}, true) })).data;
     res.json({ link: link(s) });
   }));
 
   r.put('/links/:id', autenticar, envolve(async (req, res) => {
+    esquecerLinks(rota_projeto(req));
     const d = camposDoLink(req.body || {}, false);
     if (!Object.keys(d).length) throw falha(400, 'Nada para mudar.');
     const s = (await fio.api('PATCH', `/accounts/${fio.conta()}/shares/${encodeURIComponent(req.params.id)}`, { data: d })).data;
@@ -1466,11 +1478,13 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
   }));
 
   r.delete('/links/:id', autenticar, envolve(async (req, res) => {
+    esquecerLinks(rota_projeto(req));
     await fio.api('DELETE', `/accounts/${fio.conta()}/shares/${encodeURIComponent(req.params.id)}`);
     res.json({ ok: true });
   }));
 
   r.post('/links/:id/itens', autenticar, envolve(async (req, res) => {
+    esquecerLinks(rota_projeto(req));
     const ids = [].concat((req.body || {}).itens || []).map(String).filter(Boolean).slice(0, 50);
     if (!ids.length) throw falha(400, 'Escolha o que entra no link.');
     for (const a of ids) {
@@ -1480,6 +1494,7 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
   }));
 
   r.delete('/links/:id/itens/:item', autenticar, envolve(async (req, res) => {
+    esquecerLinks(rota_projeto(req));
     await fio.api('DELETE', `/accounts/${fio.conta()}/shares/${encodeURIComponent(req.params.id)}/assets/${encodeURIComponent(req.params.item)}`);
     res.json({ ok: true });
   }));
@@ -1500,6 +1515,113 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
     if (!emailValido(email)) throw falha(400, 'E-mail inválido.');
     await fio.api('DELETE', `/accounts/${fio.conta()}/shares/${encodeURIComponent(req.params.id)}/reviewers`,
                   { data: { reviewers: { emails: [email] } } });
+    res.json({ ok: true });
+  }));
+
+  // ── link rápido do vídeo (menu do botão direito) ────────────────────────────
+  // "Este vídeo já está em algum link?" O Frame.io não responde isso direto: lê
+  // os links do projeto e o que há em cada um, e guarda o índice por 5 min
+  // (limpo quando um link muda pelo FramePlus). Conta o vídeo, a pilha dele ou
+  // qualquer versão da pilha — o link da pilha mostra sempre a versão nova.
+  const indiceLinks = new Map();                // projeto → { em, promessa | mapa: asset → [link] }
+  const INDICE_LINKS_MS = 5 * 60 * 1000;
+  const esquecerLinks = (projeto) => { if (projeto) indiceLinks.delete(projeto); else indiceLinks.clear(); };
+  async function linksDoProjeto(projeto) {
+    const c = indiceLinks.get(projeto);
+    if (c && Date.now() - c.em < INDICE_LINKS_MS) return c.promessa;
+    const promessa = (async () => {
+      const conta = fio.conta();
+      const shares = await fio.tudo(`/accounts/${conta}/projects/${encodeURIComponent(projeto)}/shares`);
+      const mapa = new Map();
+      const fila = shares.filter((s) => s.enabled !== false).slice();
+      const trabalhar = async () => {
+        for (let s = fila.shift(); s; s = fila.shift()) {
+          const assets = await fio.tudo(`/accounts/${conta}/shares/${encodeURIComponent(s.id)}/assets`).catch(() => []);
+          for (const a of assets) {
+            if (!mapa.has(a.id)) mapa.set(a.id, []);
+            mapa.get(a.id).push(link(s));
+          }
+        }
+      };
+      await Promise.all([trabalhar(), trabalhar(), trabalhar(), trabalhar()]);
+      return mapa;
+    })();
+    indiceLinks.set(projeto, { em: Date.now(), promessa });
+    promessa.catch(() => indiceLinks.delete(projeto));
+    return promessa;
+  }
+  // ids: o vídeo e, numa pilha, a pilha e as versões dela.
+  async function idsDoVideo(id) {
+    const conta = fio.conta();
+    const pilha = await fio.api('GET', `/accounts/${conta}/version_stacks/${encodeURIComponent(id)}`).then((j) => j.data).catch(() => null);
+    if (pilha) {
+      const filhos = await fio.tudo(`/accounts/${conta}/version_stacks/${encodeURIComponent(id)}/children`).catch(() => []);
+      return { tipo: 'version_stack', nome: (pilha.head_version && pilha.head_version.name) || pilha.name, projeto: pilha.project_id,
+               ids: [id, ...filhos.map((f) => f.id)] };
+    }
+    const f = (await fio.api('GET', `/accounts/${conta}/files/${encodeURIComponent(id)}`)).data;
+    // Uma versão dentro de uma pilha: vale a pilha.
+    const dono = f.parent_id ? await fio.api('GET', `/accounts/${conta}/version_stacks/${encodeURIComponent(f.parent_id)}`).then((j) => j.data).catch(() => null) : null;
+    if (dono) return idsDoVideo(dono.id);
+    return { tipo: 'file', nome: f.name, projeto: f.project_id, ids: [id] };
+  }
+  async function linksDoVideo(id) {
+    const v = await idsDoVideo(id);
+    const mapa = await linksDoProjeto(v.projeto);
+    const vistos = new Map();
+    for (const x of v.ids) for (const l of mapa.get(x) || []) if (!vistos.has(l.id)) vistos.set(l.id, Object.assign({ pela_pilha: x === v.ids[0] && v.tipo === 'version_stack' }, l));
+    return { video: v, links: [...vistos.values()].filter((l) => l.ativo && l.url) };
+  }
+  r.get('/videos/:id/links', autenticar, envolve(async (req, res) => {
+    const { video, links } = await linksDoVideo(String(req.params.id));
+    res.json({ alvo: video.ids[0], tipo: video.tipo, links });
+  }));
+  // Gerar link: um link público com o nome do vídeo. Numa pilha, o link é da
+  // pilha (a V2, V3… aparecem nele sozinhas). Se já existe um, devolve esse.
+  r.post('/videos/:id/link-rapido', autenticar, envolve(async (req, res) => {
+    const { video, links } = await linksDoVideo(String(req.params.id));
+    if (links.length) return res.json({ link: links[0], criado: false });
+    const nome = limpaTexto(video.nome, 175) || 'Vídeo';
+    const s = (await fio.api('POST', `/accounts/${fio.conta()}/projects/${encodeURIComponent(video.projeto)}/shares`,
+                             { data: { name: nome, type: 'asset', access: 'public', asset_ids: [video.ids[0]] } })).data;
+    esquecerLinks(video.projeto);
+    res.json({ link: link(s), criado: true });
+  }));
+  // Vídeo solto que virou pilha (V2 chegou): os links que tinham o vídeo passam a
+  // ter a pilha, para mostrar a versão nova. Falha aqui não atrapalha o envio.
+  async function levarLinksParaPilha(projeto, arquivo, pilha) {
+    if (!projeto || !arquivo || !pilha) return 0;
+    esquecerLinks(projeto);
+    const conta = fio.conta(), mapa = await linksDoProjeto(projeto);
+    const comPilha = new Set((mapa.get(pilha) || []).map((l) => l.id));
+    let n = 0;
+    for (const l of mapa.get(arquivo) || []) {
+      if (!comPilha.has(l.id)) await fio.api('POST', `/accounts/${conta}/shares/${encodeURIComponent(l.id)}/assets`, { data: { asset_id: pilha } });
+      await fio.api('DELETE', `/accounts/${conta}/shares/${encodeURIComponent(l.id)}/assets/${encodeURIComponent(arquivo)}`).catch(() => {});
+      n++;
+    }
+    esquecerLinks(projeto);
+    return n;
+  }
+
+  // ── reordenar as versões de uma pilha ───────────────────────────────────────
+  // A tela manda a ordem nova (v1 primeiro, a atual por último). O Frame.io
+  // reordena um vídeo por vez ("para o topo"): pondo cada um no topo, na ordem,
+  // o último fica em cima — a versão atual. A ordem fica anotada aqui para a
+  // numeração (v1, v2…) seguir a escolhida, e não mais a data de envio.
+  r.put('/pilhas/:id/ordem', autenticar, envolve(async (req, res) => {
+    const conta = fio.conta(), id = String(req.params.id);
+    const ordem = [].concat((req.body || {}).ordem || []).map(String);
+    const filhos = (await fio.tudo(`/accounts/${conta}/version_stacks/${encodeURIComponent(id)}/children`)).filter((x) => x.type === 'file');
+    const ids = new Set(filhos.map((f) => f.id));
+    if (ordem.length !== ids.size || new Set(ordem).size !== ordem.length || ordem.some((x) => !ids.has(x)))
+      throw falha(409, 'A pilha mudou enquanto você reordenava. Abra de novo e tente outra vez.');
+    for (const f of ordem) {
+      await fio.api('PATCH', `/accounts/${conta}/version_stacks/${encodeURIComponent(id)}/versions`, { data: { target_file_id: f, move_to: 'top' } });
+    }
+    (D().ordem_pilhas || (D().ordem_pilhas = {}))[id] = ordem;
+    await loja.salvar();
+    await youtube.mudou(ordem[ordem.length - 1]);
     res.json({ ok: true });
   }));
 
@@ -1580,6 +1702,7 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
         const p = await fio.api('POST', `/accounts/${conta}/folders/${orig.parent_id}/version_stacks`,
                                 { data: { file_ids: [base, novo] } });
         resultado.pilha_id = p.data && p.data.id;
+        if (resultado.pilha_id) await levarLinksParaPilha(orig.project_id, base, resultado.pilha_id).catch((e) => console.error('[framyo] links → pilha:', e.message));
         // O vídeo virou pilha de versões: o responsável vai junto.
         if (resultado.pilha_id && D().responsaveis[base]) {
           D().responsaveis[resultado.pilha_id] = D().responsaveis[base];
