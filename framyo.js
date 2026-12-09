@@ -1625,6 +1625,66 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
     res.json({ ok: true });
   }));
 
+  // ── fila da equipe ──────────────────────────────────────────────────────────
+  // Cada FramePlus sobe os arquivos do próprio disco, então a fila de verdade é
+  // de cada computador. Aqui fica só o retrato: cada app manda a fila dele a cada
+  // poucos segundos (enquanto tem envio) e recebe de volta as ordens que um admin
+  // deixou (tirar da fila, reordenar, cancelar o envio em andamento). Fica em
+  // memória: se o servidor reinicia, o próximo retrato (3 s) refaz tudo.
+  const filasEquipe = new Map();        // computador → retrato
+  const ordensFila = new Map();         // computador → [ordem]
+  const FILA_SEM_SINAL_MS = 20000, FILA_ESQUECE_MS = 5 * 60000;
+  const itemFila = (x) => (x && typeof x === 'object' ? {
+    id: limpaTexto(String(x.id ?? ''), 40), arq: limpaTexto(x.arq, 200), titulo: limpaTexto(x.titulo, 80),
+    pasta: limpaTexto(x.pasta, 120), etapa: limpaTexto(x.etapa, 60),
+    progresso: Number.isFinite(+x.progresso) ? Math.max(0, Math.min(100, +x.progresso)) : null } : null);
+  r.put('/fila/minha', autenticar, envolve(async (req, res) => {
+    const b = req.body || {};
+    const id = limpaTexto(b.computador, 64);
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) throw falha(400, 'Computador inválido.');
+    const antes = filasEquipe.get(id);
+    if (antes && antes.usuario_id !== req.usuario.id && Date.now() - antes.visto < FILA_SEM_SINAL_MS)
+      throw falha(409, 'Este computador está em uso por outra pessoa.');
+    const atual = itemFila(b.atual);
+    const fila = (Array.isArray(b.fila) ? b.fila.slice(0, 200) : []).map(itemFila).filter((x) => x && x.id);
+    if (!atual && !fila.length) filasEquipe.delete(id);
+    else filasEquipe.set(id, { computador: id, maquina: limpaTexto(b.maquina, 80), usuario_id: req.usuario.id,
+                               usuario: req.usuario.nome || req.usuario.usuario, atual, fila, visto: Date.now() });
+    const ordens = ordensFila.get(id) || [];
+    ordensFila.delete(id);
+    res.json({ ordens });
+  }));
+  r.get('/fila', autenticar, soAdmin, (req, res) => {
+    const agora = Date.now();
+    for (const [k, v] of filasEquipe) if (agora - v.visto > FILA_ESQUECE_MS) { filasEquipe.delete(k); ordensFila.delete(k); }
+    const computadores = [...filasEquipe.values()].sort((a, b) => a.usuario.localeCompare(b.usuario, 'pt-BR'))
+      .map((v) => ({ ...v, sem_sinal: agora - v.visto > FILA_SEM_SINAL_MS, visto: new Date(v.visto).toISOString(),
+                     pendentes: (ordensFila.get(v.computador) || []).length }));
+    res.json({ computadores });
+  });
+  r.post('/fila/:computador/ordens', autenticar, soAdmin, envolve(async (req, res) => {
+    const v = filasEquipe.get(req.params.computador);
+    if (!v) throw falha(404, 'Este computador não tem mais envios.');
+    const b = req.body || {};
+    const tipo = b.tipo, id = limpaTexto(String(b.id ?? ''), 40);
+    const ordem = { tipo, por: req.usuario.nome || req.usuario.usuario, em: new Date().toISOString() };
+    if (tipo === 'remover') {
+      if (!v.fila.some((x) => x.id === id)) throw falha(409, 'Esse envio já saiu da fila.');
+      ordem.id = id; v.fila = v.fila.filter((x) => x.id !== id);
+    } else if (tipo === 'cancelar') {
+      if (!v.atual || v.atual.id !== id) throw falha(409, 'Esse envio já terminou.');
+      ordem.id = id; v.atual = { ...v.atual, etapa: 'Cancelando…' };
+    } else if (tipo === 'ordem') {
+      const ids = Array.isArray(b.ids) ? b.ids.map((x) => String(x)) : [];
+      const tem = v.fila.map((x) => x.id);
+      if (ids.length !== tem.length || ids.some((x) => !tem.includes(x))) throw falha(409, 'A fila mudou. Confira de novo.');
+      ordem.ids = ids; v.fila = ids.map((x) => v.fila.find((f) => f.id === x));
+    } else throw falha(400, 'Ordem inválida.');
+    const lista = ordensFila.get(v.computador) || [];
+    lista.push(ordem); ordensFila.set(v.computador, lista.slice(-50));
+    res.json({ ok: true });
+  }));
+
   // ── envio de versões ────────────────────────────────────────────────────────
   // 1) o programa pede as URLs; 2) sobe as partes direto para o Frame.io;
   // 3) avisa que terminou, e aqui o arquivo vira nova versão (se for o caso).
