@@ -921,7 +921,8 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
     const postsVisto = req.query.posts === undefined ? null : Number(req.query.posts) || 0;
     const taskyVisto = req.query.tasky === undefined ? null : Number(req.query.tasky) || 0;
     const youtubeVisto = req.query.youtube === undefined ? null : Number(req.query.youtube) || 0;
-    res.json({ seq: D().seq, modo: D().config.notificacoes, eventos, atualizar: forcar,
+    // agora: a hora do servidor — o programa só mostra na tela o que é de agora (PC com hora errada não atrapalha).
+    res.json({ seq: D().seq, agora: agora(), modo: D().config.notificacoes, eventos, atualizar: forcar,
                chat: chatApi ? chatApi.resumo(u, chatVisto) : null,
                posts: postsApi ? postsApi.avisosPara(u, postsVisto) : null,
                tasky: taskyApi ? taskyApi.avisosPara(u, taskyVisto === null ? Number.MAX_SAFE_INTEGER : taskyVisto) : null,

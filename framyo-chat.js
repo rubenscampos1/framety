@@ -321,7 +321,7 @@ function montarChat({ r, loja, autenticar, envolve, falha, pessoa, agora, limpaT
     }
     novas.sort((a, b) => a.seq - b.seq);
     return { seq: chat().seq, nao_lidas: total,
-             novas: novas.slice(-20).map((m) => ({ id: m.id, seq: m.seq, de: pessoa(m.de), texto: m.texto || '', arquivo: m.arquivo ? m.arquivo.nome : null,
+             novas: novas.slice(-20).map((m) => ({ id: m.id, seq: m.seq, em: m.em || null, de: pessoa(m.de), texto: m.texto || '', arquivo: m.arquivo ? m.arquivo.nome : null,
                                                       grupo: m.grupo && grupos()[m.para] ? { id: m.para, nome: grupos()[m.para].nome } : null,
                                                       comentario: m.comentario ? { autor: m.comentario.autor, arquivo_nome: m.comentario.arquivo_nome } : null })) };
   }
