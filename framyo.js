@@ -96,6 +96,7 @@ const VAZIO = () => ({
   eventos: [],
   envios: [],                  // o que a equipe subiu pelo Framyo (feed do Início), mais novo primeiro
   envios_abertos: {},          // chave idempotente -> upload assinado/conclusão (limpeza automática)
+  apagados: [],                // o que foi apagado pelo FramePlus (para restaurar), mais novo primeiro
   seq: 0,
 });
 const VAZIO_TASKY = () => ({ usuarios: [], sessoes: {}, tasky: {}, google: {} });
@@ -211,20 +212,20 @@ function criarFrameio(loja) {
     return loja.dados.frameio.access_token;
   }
 
-  async function api(metodo, caminho, corpo, tentativa = 0) {
+  async function api(metodo, caminho, corpo, tentativa = 0, cabecalhos = null) {
     const r = await fetch(caminho.startsWith('http') ? caminho : FRAMEIO + caminho, {
       method: metodo,
       headers: Object.assign({ Authorization: `Bearer ${await token()}` },
-                             corpo ? { 'Content-Type': 'application/json' } : {}),
+                             corpo ? { 'Content-Type': 'application/json' } : {}, cabecalhos || {}),
       body: corpo ? JSON.stringify(corpo) : undefined,
     });
     if (r.status === 429 && tentativa < 4) {           // limite da API: espera e tenta de novo
       await new Promise((ok) => setTimeout(ok, 1000 * 2 ** tentativa));
-      return api(metodo, caminho, corpo, tentativa + 1);
+      return api(metodo, caminho, corpo, tentativa + 1, cabecalhos);
     }
     if (r.status === 401 && tentativa === 0 && loja.dados.frameio) {   // token vencido antes da hora
       loja.dados.frameio.expira_em = 0;
-      return api(metodo, caminho, corpo, 1);
+      return api(metodo, caminho, corpo, 1, cabecalhos);
     }
     if (r.status === 204) return {};
     const j = await r.json().catch(() => ({}));
@@ -870,6 +871,7 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
     try {
       c = (await fio.api('GET', `/accounts/${conta}/comments/${id}?include=owner`)).data;
       arq = (await fio.api('GET', `/accounts/${conta}/files/${c.file_id}?include=project`)).data;
+      esquecerContagem(c.file_id);
     } catch (e) {
       vistos.delete(id);              // falha passageira: a recuperação ou um aviso repetido ainda podem trazê-lo
       throw e;
@@ -1187,6 +1189,35 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
     res.json({ comentarios });
   }));
 
+  // Quantos comentários cada vídeo tem (abertos e no total), para o selo do
+  // cartão. A tela manda os ids dos vídeos visíveis; cada contagem fica 3 min
+  // guardada e cai na hora quando chega um comentário novo (webhook) ou um é
+  // concluído pelo FramePlus. No máximo 4 pedidos ao Frame.io ao mesmo tempo.
+  const contagens = new Map();             // id do arquivo -> { em, abertos, total }
+  const CONTAGEM_MS = 3 * 60 * 1000;
+  function esquecerContagem(id) { if (id) contagens.delete(String(id)); else contagens.clear(); }
+  r.post('/comentarios/contagem', autenticar, envolve(async (req, res) => {
+    const conta = fio.conta();
+    const ids = [...new Set(((req.body || {}).ids || []).map(String).filter((x) => /^[\w-]{1,64}$/.test(x)))].slice(0, 80);
+    const agoraMs = Date.now(), saida = {};
+    const falta = ids.filter((id) => { const c = contagens.get(id); if (c && agoraMs - c.em < CONTAGEM_MS) { saida[id] = { abertos: c.abertos, total: c.total }; return false; } return true; });
+    let k = 0;
+    const trabalhar = async () => {
+      while (k < falta.length) {
+        const id = falta[k++];
+        try {
+          const lista = await fio.tudo(`/accounts/${conta}/files/${encodeURIComponent(id)}/comments`);
+          const c = { em: Date.now(), abertos: lista.filter((x) => !x.completed_at).length, total: lista.length };
+          contagens.set(id, c);
+          saida[id] = { abertos: c.abertos, total: c.total };
+        } catch (e) { /* sem contagem para este: o cartão fica sem selo */ }
+      }
+    };
+    await Promise.all([1, 2, 3, 4].map(trabalhar));
+    if (contagens.size > 5000) contagens.clear();
+    res.json({ contagem: saida });
+  }));
+
   // Nome e pai de uma pasta (para abrir um resultado de busca no lugar certo).
   // Marcar / desmarcar um comentário como concluído (vale no Frame.io também).
   r.put('/comentarios/:id/concluido', autenticar, envolve(async (req, res) => {
@@ -1209,6 +1240,7 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
       });
       c = (await fio.api('PATCH', path, { data: { completed: concluido, text: original.text, links } })).data || {};
     }
+    esquecerContagem(c.file_id);
     res.json({ id: req.params.id, concluido: c.completed_at !== undefined ? !!c.completed_at : concluido });
   }));
 
@@ -1308,7 +1340,52 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
   // Vale também para programas antigos, que não mandam ?pilha=.
   r.delete('/arquivos/:id', autenticar, soAdmin, envolve(async (req, res) => {
     const pilha = req.query && req.query.pilha ? String(req.query.pilha) : null;
-    res.json(await apagarVersao({ api: fio.api, tudo: fio.tudo, conta: fio.conta(), id: String(req.params.id), pilhaEsperada: pilha }));
+    const id = String(req.params.id);
+    const antes = await fio.api('GET', `/accounts/${fio.conta()}/files/${encodeURIComponent(id)}`).then((j) => j.data).catch(() => null);
+    const r2 = await apagarVersao({ api: fio.api, tudo: fio.tudo, conta: fio.conta(), id, pilhaEsperada: pilha });
+    if (antes) await registrarApagado(req, { id, tipo: 'file', nome: antes.name, pai: r2.pasta_id || antes.parent_id, projeto_id: antes.project_id,
+                                            detalhe: r2.pilha_id ? 'Versão tirada de uma pilha' : 'Vídeo/arquivo' });
+    res.json(r2);
+  }));
+
+  // ── apagados pelo FramePlus: lista e restaurar ─────────────────────────────
+  // O Frame.io guarda o que foi apagado por um tempo ("Recentemente apagados").
+  // A API V4 restaura (PATCH …/restore, ainda "experimental"), mas não lista o
+  // que foi apagado; por isso o servidor anota o que sai pelo FramePlus.
+  const APAGADOS_DIAS = 30;
+  async function registrarApagado(req, x) {
+    const lista = D().apagados || (D().apagados = []);
+    const limite = Date.now() - APAGADOS_DIAS * 864e5;
+    let nomePai = null;
+    if (x.pai) nomePai = await fio.api('GET', `/accounts/${fio.conta()}/folders/${encodeURIComponent(x.pai)}`).then((j) => j.data && j.data.name).catch(() => null);
+    lista.unshift({ id: x.id, tipo: x.tipo, nome: x.nome || '', pai: x.pai || null, pai_nome: nomePai, projeto_id: x.projeto_id || null,
+                    detalhe: x.detalhe || '', por: req.usuario && (req.usuario.nome || req.usuario.usuario) || '', em: agora(), restaurado_em: null });
+    D().apagados = lista.filter((a) => Date.parse(a.em) > limite).slice(0, 300);
+    await loja.salvar().catch((e) => console.error('[framyo] apagados:', e.message));
+  }
+  r.get('/apagados', autenticar, soAdmin, envolve(async (req, res) => {
+    const projeto = req.query && req.query.projeto ? String(req.query.projeto) : null;
+    const limite = Date.now() - APAGADOS_DIAS * 864e5;
+    res.json({ apagados: (D().apagados || []).filter((a) => Date.parse(a.em) > limite && (!projeto || a.projeto_id === projeto)) });
+  }));
+  r.post('/apagados/:id/restaurar', autenticar, soAdmin, envolve(async (req, res) => {
+    const a = (D().apagados || []).find((x) => x.id === String(req.params.id));
+    if (!a) throw falha(404, 'Esse item não está na lista de apagados pelo FramePlus.');
+    if (a.restaurado_em) throw falha(409, 'Esse item já foi restaurado.');
+    const rota = { folder: 'folders', file: 'files', version_stack: 'version_stacks' }[a.tipo];
+    if (!rota) throw falha(400, 'Tipo de item desconhecido.');
+    let volta;
+    try {
+      volta = (await fio.api('PATCH', `/accounts/${fio.conta()}/${rota}/${encodeURIComponent(a.id)}/restore`, null, 0,
+                             { 'api-version': 'experimental' })).data || {};
+    } catch (e) {
+      if (e.status === 404) throw falha(404, 'O Frame.io não achou mais esse item (pode ter passado do prazo de recuperação ou já ter sido restaurado lá).');
+      throw e;
+    }
+    a.restaurado_em = agora();
+    a.restaurado_por = req.usuario && (req.usuario.nome || req.usuario.usuario) || '';
+    await loja.salvar().catch(() => {});
+    res.json({ ok: true, item: a, pai: volta.parent_id || a.pai, projeto_id: volta.project_id || a.projeto_id });
   }));
 
   // Apagar uma pasta inteira (lixeira no cartão da pasta). Só admin. Primeiro a
@@ -1320,8 +1397,11 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
   }));
   r.delete('/pastas/:id', autenticar, soAdmin, envolve(async (req, res) => {
     const esperado = req.query && req.query.total !== undefined ? String(req.query.total) : null;
-    res.json(await apagarPasta({ api: fio.api, tudo: fio.tudo, conta: fio.conta(), id: String(req.params.id),
-                                 raizes: await raizesDosProjetos(), esperado }));
+    const r2 = await apagarPasta({ api: fio.api, tudo: fio.tudo, conta: fio.conta(), id: String(req.params.id),
+                                   raizes: await raizesDosProjetos(), esperado });
+    await registrarApagado(req, { id: r2.pasta_id, tipo: 'folder', nome: r2.nome, pai: r2.pai, projeto_id: r2.projeto_id,
+                                  detalhe: r2.apagados ? `Pasta com ${r2.apagados} item(ns) dentro` : 'Pasta vazia' });
+    res.json(r2);
   }));
 
   // ── links de revisão (shares) ───────────────────────────────────────────────

@@ -116,7 +116,7 @@ async function resumoPasta({ api, tudo, conta, id, raizes = [], limite = 3000 })
   if (!pasta.parent_id || raizes.includes(pasta.id)) {
     throw falha(409, 'Esta é a pasta principal do projeto. O FramePlus não apaga a raiz de um projeto.');
   }
-  const r = { id: pasta.id, nome: pasta.name || '', pai: pasta.parent_id, pastas: 0, pilhas: 0, arquivos: 0, total: 0, parcial: false };
+  const r = { id: pasta.id, nome: pasta.name || '', pai: pasta.parent_id, projeto_id: pasta.project_id || null, pastas: 0, pilhas: 0, arquivos: 0, total: 0, parcial: false };
   const fila = [pasta.id];
   while (fila.length) {
     if (r.total >= limite) { r.parcial = true; break; }
@@ -137,7 +137,7 @@ async function apagarPasta({ api, tudo, conta, id, raizes = [], esperado = null 
     throw falha(409, `A pasta mudou desde a confirmação (agora tem ${r.total} item(ns)). Nada foi apagado: confira e tente de novo.`);
   }
   await api('DELETE', `/accounts/${conta}/folders/${encodeURIComponent(id)}`);
-  return { ok: true, pasta_id: r.id, pai: r.pai, nome: r.nome, apagados: r.total };
+  return { ok: true, pasta_id: r.id, pai: r.pai, nome: r.nome, projeto_id: r.projeto_id, apagados: r.total };
 }
 
 module.exports = { apagarVersao, resumoPasta, apagarPasta };
