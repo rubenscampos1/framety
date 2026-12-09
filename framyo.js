@@ -27,7 +27,7 @@ const { montarYoutube, EVENTS: EVENTOS_YOUTUBE } = require('./framyo-youtube');
 const { montarInstagram } = require('./framyo-instagram');
 const { montarTasky } = require('./tasky-server');
 const { montarMeets } = require('./framyo-meets');
-const { apagarVersao } = require('./framyo-apagar');
+const { apagarVersao, resumoPasta, apagarPasta } = require('./framyo-apagar');
 let chatApi = null;            // montado junto com as rotas; o /eventos consulta o resumo do chat
 let postsApi = null;           // idem: avisos de post aprovado (?posts=N no /eventos)
 let taskyApi = null;           // tasks novas para a equipe (?tasky=N no /eventos)
@@ -1309,6 +1309,19 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
   r.delete('/arquivos/:id', autenticar, soAdmin, envolve(async (req, res) => {
     const pilha = req.query && req.query.pilha ? String(req.query.pilha) : null;
     res.json(await apagarVersao({ api: fio.api, tudo: fio.tudo, conta: fio.conta(), id: String(req.params.id), pilhaEsperada: pilha }));
+  }));
+
+  // Apagar uma pasta inteira (lixeira no cartão da pasta). Só admin. Primeiro a
+  // tela pede o resumo do que tem dentro; no DELETE manda o total que mostrou e,
+  // se a pasta mudou nesse meio-tempo, nada é apagado. A raiz de um projeto nunca.
+  const raizesDosProjetos = async () => (await projetosVisiveis({ admin: true })).map((p) => p.pasta_raiz).filter(Boolean);
+  r.get('/pastas/:id/resumo', autenticar, soAdmin, envolve(async (req, res) => {
+    res.json(await resumoPasta({ api: fio.api, tudo: fio.tudo, conta: fio.conta(), id: String(req.params.id), raizes: await raizesDosProjetos() }));
+  }));
+  r.delete('/pastas/:id', autenticar, soAdmin, envolve(async (req, res) => {
+    const esperado = req.query && req.query.total !== undefined ? String(req.query.total) : null;
+    res.json(await apagarPasta({ api: fio.api, tudo: fio.tudo, conta: fio.conta(), id: String(req.params.id),
+                                 raizes: await raizesDosProjetos(), esperado }));
   }));
 
   // ── links de revisão (shares) ───────────────────────────────────────────────
