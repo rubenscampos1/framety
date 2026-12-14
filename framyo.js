@@ -920,12 +920,14 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
     // posts: avisos de post aprovado, num canal à parte (programas antigos ignoram)
     const postsVisto = req.query.posts === undefined ? null : Number(req.query.posts) || 0;
     const taskyVisto = req.query.tasky === undefined ? null : Number(req.query.tasky) || 0;
+    const taskyMovVisto = req.query.tasky_mov === undefined ? null : Number(req.query.tasky_mov) || 0;
     const youtubeVisto = req.query.youtube === undefined ? null : Number(req.query.youtube) || 0;
     // agora: a hora do servidor — o programa só mostra na tela o que é de agora (PC com hora errada não atrapalha).
     res.json({ seq: D().seq, agora: agora(), modo: D().config.notificacoes, eventos, atualizar: forcar,
                chat: chatApi ? chatApi.resumo(u, chatVisto) : null,
                posts: postsApi ? postsApi.avisosPara(u, postsVisto) : null,
                tasky: taskyApi ? taskyApi.avisosPara(u, taskyVisto === null ? Number.MAX_SAFE_INTEGER : taskyVisto) : null,
+               tasky_mov: taskyApi ? taskyApi.movimentosPara(u, taskyMovVisto) : null,
                youtube: youtube.avisosPara(u, youtubeVisto),
                versao: pub && pub.versao ? { versao: pub.versao, notas: pub.notas || '', tamanho: pub.tamanho } : null });
   }));
@@ -2033,7 +2035,7 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
   // Tasks e histórico ficam no banco próprio do Tasky; identidade, senha,
   // sessão, nome, papel e equipe são os mesmos usuários do FramePlus.
   taskyApi = montarTasky({ r, loja: lojaTasky, lojaUsuarios: loja, autenticar, soAdmin,
-    envolve, falha, pessoa, google, confereSenha, hashSenha, novoId, abrirSessao, usuarioPublico });
+    envolve, falha, pessoa, google, confereSenha, hashSenha, novoId, abrirSessao, usuarioPublico, limiteDeLogin, errou });
 
   // ── chat privado entre os usuários (arquivos no mesmo Google Drive) ─────────
   chatApi = montarChat({ r, loja, autenticar, envolve, falha, pessoa, agora, limpaTexto, google });
