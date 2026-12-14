@@ -164,10 +164,6 @@
     if (state.busca) { const q=state.busca.toLowerCase(); r=r.filter((t)=>[t.codigo,t.tipo.nome,t.cliente,t.comentario,t.time.nome,t.criador.nome,t.responsavel&&t.responsavel.nome].join(' ').toLowerCase().includes(q)); }
     return r;
   }
-  function taskCard(t) {
-    const origem=timeInfo(t.criador.equipe);
-    return `<article class="task-card history-task" style="--team:${esc(origem.cor)}" data-open="${t.id}" tabindex="0"><span class="priority"></span><div class="task-title"><span class="task-code">${esc(t.codigo)}</span><strong>${esc(t.tipo.nome)}</strong><span class="task-client">${esc(t.cliente || 'Sem cliente')}</span></div><div class="task-meta"><small>FLUXO</small><strong><i class="team-dot"></i>${esc(origem.nome)} <em>→</em> ${esc(t.time.nome)}</strong><span>por ${esc(t.criador.nome)}</span></div><div class="task-meta"><small>PRAZO</small><strong class="prazo ${prazoInfo(t).classe}">${prazoInfo(t).texto}</strong><span>${t.responsavel?`com ${esc(t.responsavel.nome)}`:'sem responsável'}</span></div><div class="task-state"><span class="badge ${t.status}"><i class="dot"></i>${statusNome(t.status)}</span><div class="timebox" data-clock="${t.id}">${tempo(t)}<small>${t.resgatado_em?'até o resgate':'aguardando resgate'}</small></div></div><span class="open-arrow">↗</span></article>`;
-  }
   // Tinta preta ou branca conforme a cor do time, para o ingresso ficar sempre legível.
   function tintaPara(cor) {
     const m = /^#([0-9a-f]{6})$/i.exec(cor || ''); if (!m) return '#14161a';
@@ -181,7 +177,8 @@
     while (y < 100) { h = (h * 1103515245 + 12345) >>> 0; const a = 1.4 + ((h >>> 16) % 4) * 1.1, v = 1.3 + ((h >>> 20) % 3) * 0.9; partes.push(`currentColor ${y}% ${Math.min(100, y + a)}%`, `transparent ${Math.min(100, y + a)}% ${Math.min(100, y + a + v)}%`); y += a + v; }
     return `<i class="tk-barras" aria-hidden="true" style="background:linear-gradient(to ${direcao},${partes.join(',')})"></i>`;
   }
-  const prazoCurto = (t) => { const p = prazoInfo(t); return p.classe || !t.prazo ? p.texto : new Date(`${t.prazo}T00:00:00`).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace(' de ', ' ').replace('.', ''); };
+  const diaCurto = (v) => new Date(v).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace(' de ', ' ').replace('.', '');
+  const prazoCurto = (t) => { const p = prazoInfo(t); return p.classe || !t.prazo ? p.texto : diaCurto(`${t.prazo}T00:00:00`); };
   function filaCard(t) {
     const disponivel = t.status === 'aberta' && !t.responsavel, time = timeInfo(t.criador.equipe), prazo = prazoInfo(t);
     const acao = t.permissoes.resgatar ? `<button class="tk-btn" data-claim="${t.id}">Resgatar</button>` : `<span class="tk-status ${t.status}">${disponivel ? 'Na fila' : statusNome(t.status)}</span>`;
@@ -190,7 +187,7 @@
       <div class="tk-titulo"><strong>${esc(t.tipo.nome)}</strong><div><span class="tk-cliente">${esc(t.cliente||'Sem cliente')}</span>${t.quantidade?`<span class="tk-selo">${t.quantidade} ${t.quantidade===1?'imagem':'imagens'}</span>`:''}${['alta','urgente'].includes(t.urgencia)?`<span class="tk-selo cheio">${t.urgencia}</span>`:''}</div></div>
       <div class="tk-campo tk-pessoa"><small>Solicitante</small><b>${esc(t.criador.nome)}</b><small>${esc(time.nome)} para ${esc(t.time.nome)}</small></div>
       <div class="tk-campo tk-resp"><small>Responsável</small><b>${t.responsavel?esc(t.responsavel.nome):'Ninguém ainda'}</b></div>
-      <div class="tk-campo tk-prazo ${prazo.classe}"><small>Prazo</small><b>${prazoCurto(t)}</b></div></div>
+      ${t.status==='concluida'&&t.concluido_em?`<div class="tk-campo tk-prazo"><small>Concluída</small><b>${diaCurto(t.concluido_em)}</b></div>`:`<div class="tk-campo tk-prazo ${prazo.classe}"><small>Prazo</small><b>${prazoCurto(t)}</b></div>`}</div>
       <div class="tk-canhoto"><div class="tk-acao"><div class="tk-tempo" data-clock="${t.id}">${tempo(t)}<small>${disponivel?'na fila':'até o resgate'}</small></div>${acao}</div>${barras(t.codigo+'b')}</div>
     </article>`;
   }
@@ -211,14 +208,10 @@
       + secaoFila('Em produção', emProducao, '')
       + secaoFila('Enviadas pelo meu time', enviadas, '<strong>Nenhum pedido em aberto.</strong><p>O que sua equipe pedir a outros times aparece aqui.</p>', 'team-work-section');
   }
-  function listaTasks(itens) { return itens.length ? itens.map(taskCard).join('') : `<div class="empty"><strong>Nada por aqui.</strong>${state.busca?'Nenhuma task combina com essa busca.':'As tasks que combinam com este filtro aparecerão aqui.'}</div>`; }
+  function listaTasks(itens) { return itens.length ? itens.map(filaCard).join('') : `<div class="empty"><strong>Nada por aqui.</strong>${state.busca?'Nenhuma task combina com essa busca.':'As tasks que combinam com este filtro aparecerão aqui.'}</div>`; }
   function painel(lista = state.tarefas) {
     const itens = filtradas(lista);
-    return `${metricas(lista)}<div class="toolbar"><div class="seg">${['todas','recebidas','minhas','enviadas'].map((x)=>`<button class="${state.filtro===x?'on':''}" data-filter="${x}">${({todas:'Todas',recebidas:'Do meu time',minhas:'Resgatadas por mim',enviadas:'Enviadas'})[x]}</button>`).join('')}</div><input class="search" id="search" value="${esc(state.busca)}" placeholder="Buscar task, cliente ou pessoa"></div><div class="task-list" id="task-list">${listaTasks(itens)}</div>`;
-  }
-  function miniTask(t, concluida) {
-    const origem=timeInfo(t.criador.equipe);
-    return `<button class="mini-task" data-open="${t.id}"><i style="--team:${esc(origem.cor)}"></i><div><span>${esc(t.codigo)} · ${esc(origem.nome)} → ${esc(t.time.nome)}</span><strong>${esc(t.tipo.nome)}</strong><small>${concluida?`Concluída em ${fmt(t.concluido_em,true)}`:`Prazo ${t.prazo?fmt(t.prazo,true):'não definido'}`}</small></div><b>↗</b></button>`;
+    return `${metricas(lista)}<div class="toolbar"><div class="seg">${['todas','recebidas','minhas','enviadas'].map((x)=>`<button class="${state.filtro===x?'on':''}" data-filter="${x}">${({todas:'Todas',recebidas:'Do meu time',minhas:'Resgatadas por mim',enviadas:'Enviadas'})[x]}</button>`).join('')}</div><input class="search" id="search" value="${esc(state.busca)}" placeholder="Buscar task, cliente ou pessoa"></div><div class="queue-stack" id="task-list">${listaTasks(itens)}</div>`;
   }
   function minhaPagina() {
     const eu = state.usuario.id;
@@ -228,8 +221,10 @@
     const chegaramHoje = state.tarefas.filter(t=>t.time.id===state.usuario.equipe&&new Date(t.criado_em).toDateString()===hoje).length;
     const abertasHoje = state.tarefas.filter(t=>t.time.id===state.usuario.equipe&&new Date(t.criado_em).toDateString()===hoje&&t.status==='aberta').length;
     const resolvidasHoje = state.tarefas.filter(t=>t.time.id===state.usuario.equipe&&t.concluido_em&&new Date(t.concluido_em).toDateString()===hoje).length;
-    return `<section class="personal-grid"><article class="dash-card pending-card"><header><div><span class="dash-icon">⌁</span><h2>Tasks pendentes</h2></div><b>${pendentes.length}</b></header><p>Você aceitou e ainda não marcou como concluída.</p><div class="mini-list">${pendentes.length?pendentes.map(t=>miniTask(t,false)).join(''):`<div class="dash-empty">Nenhuma entrega pendente com você.</div>`}</div></article>
-      <article class="dash-card completed-card"><header><div><span class="dash-icon">✓</span><h2>Últimas concluídas</h2></div><select id="completed-limit">${[3,5,10].map(n=>`<option value="${n}" ${state.concluidasN===n?'selected':''}>${n} tasks</option>`).join('')}</select></header><p>Suas entregas finalizadas mais recentemente.</p><div class="mini-list">${concluidas.length?concluidas.slice(0,state.concluidasN).map(t=>miniTask(t,true)).join(''):`<div class="dash-empty">Você ainda não concluiu nenhuma task.</div>`}</div></article>
+    const secao = (titulo, n, extra, itens, vazio) => `<section class="queue-section"><div class="queue-heading"><h3>${titulo}</h3><span class="queue-count">${n}</span>${extra}</div><div class="queue-stack">${itens.length ? itens.map(filaCard).join('') : `<div class="queue-empty compact">${vazio}</div>`}</div></section>`;
+    return `${secao('Comigo agora', pendentes.length, '', pendentes, 'Nenhuma entrega pendente com você.')}
+      ${secao('Últimas concluídas', concluidas.length, `<select id="completed-limit" aria-label="Quantas mostrar">${[3,5,10].map(n=>`<option value="${n}" ${state.concluidasN===n?'selected':''}>Mostrar ${n}</option>`).join('')}</select>`, concluidas.slice(0, state.concluidasN), 'Você ainda não concluiu nenhuma task.')}
+      <section class="personal-grid duas">
       <article class="dash-card members-card"><header><div><span class="dash-icon">◎</span><h2>Membros do meu time</h2></div><b>${state.membros.length}</b></header><div class="member-heads">${state.membros.map(m=>`<div class="member-head" title="${esc(m.nome)} · ${m.admin?'Administrador':'Membro'}"><span>${iniciais(m.nome)}</span><i></i></div>`).join('')}</div></article>
       <article class="dash-card summary-card"><header><div><span class="dash-icon">↗</span><h2>Resumo do dia</h2></div><span>HOJE</span></header><p>Movimento da sua equipe desde o início do dia.</p><div class="summary-number"><strong>${chegaramHoje}</strong><span>tasks chegaram</span></div><div class="summary-bars"><div><span>Disponíveis</span><b>${abertasHoje}</b></div><progress max="${Math.max(chegaramHoje,1)}" value="${abertasHoje}"></progress><div><span>Concluídas hoje</span><b>${resolvidasHoje}</b></div><progress max="${Math.max(chegaramHoje,1)}" value="${resolvidasHoje}"></progress></div></article></section>`;
   }

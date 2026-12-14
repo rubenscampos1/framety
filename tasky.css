@@ -894,3 +894,7 @@ body,.main{background:#07090c}
 .tv-campos .field.cresce{display:flex}
 @media(max-width:560px){.tv-dados small:last-child{display:none}.tv-topo{padding-top:17px;padding-bottom:12px}.tv-topo h2{margin-top:9px}}
 @media(prefers-reduced-motion:reduce){.tv{animation:none}.tk-canhoto{transform:none!important;transition:none!important}}
+#completed-limit{height:34px;margin-left:auto;padding:0 10px;border:1px solid rgba(255,255,255,.16);border-radius:8px;color:#f2f4f8;background:#151a22;font-size:13.5px}
+.personal-grid.duas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:none;gap:14px;max-width:1320px;align-items:start}
+.personal-grid.duas>*{grid-area:auto;min-height:0}
+@media(max-width:760px){.personal-grid.duas{grid-template-columns:minmax(0,1fr)}}
