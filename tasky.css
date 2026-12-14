@@ -800,6 +800,7 @@ body,.main{background:#07090c}
 .tv-dados small{display:block;overflow:hidden;color:var(--suave);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
 .tv-dados b{display:block;overflow:hidden;font:700 18px/1.15 "Barlow Condensed",sans-serif;text-overflow:ellipsis;white-space:nowrap}
 .tv-dados .tk-prazo.atrasada b,.tv-dados .tk-prazo.hoje b{display:inline-block;color:var(--papel);white-space:normal;font-size:16px}
+.tv-dados .tk-prazo.hoje b{background:#1b1c1f}
 .tv-dados .tk-prazo.atrasada b{color:#fff}
 
 .tv-guias{display:flex;flex:none;gap:4px;padding:4px;border-radius:9px;background:rgba(27,28,31,.1)}
@@ -899,3 +900,92 @@ body,.main{background:#07090c}
 .personal-grid.duas>*{grid-area:auto;min-height:0}
 @media(max-width:760px){.personal-grid.duas{grid-template-columns:minmax(0,1fr)}}
 .tv-situacao b+small{display:block;margin-top:3px;font-size:13px}
+
+/* ── Home e lateral ─────────────────────────────────────────────────────── */
+.ic{flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.so-recolhida{display:none}
+.side nav{gap:4px}
+.nav-btn{position:relative;display:flex;min-height:44px;align-items:center;gap:12px;padding:0 12px;font-size:14.5px;white-space:nowrap}
+.nav-btn.on:after{display:none}
+.nav-btn .count{margin-left:auto}
+.side-topo{display:flex;align-items:center;justify-content:space-between;margin-bottom:26px}
+.side .side-topo .brand{padding:0 0 0 4px;margin:0}
+.recolher{display:grid;flex:none;width:36px;height:36px;place-items:center;padding:0;border:0;border-radius:8px;color:#8b94a3;background:transparent;cursor:pointer}
+.recolher:hover{color:#fff;background:#1a1f28}
+@media(min-width:761px){
+  .shell{--lateral:248px;grid-template-columns:var(--lateral) minmax(0,1fr);transition:grid-template-columns .22s cubic-bezier(.3,.8,.3,1)}
+  .side{width:var(--lateral);overflow:hidden;transition:width .22s cubic-bezier(.3,.8,.3,1)}
+  .shell.recolhida{--lateral:72px}
+  .recolhida .side{padding-inline:14px}
+  .recolhida .nav-nome{display:none}
+  .recolhida .so-recolhida{display:grid}
+  .recolhida .side-topo{flex-direction:column;gap:14px;margin-bottom:18px}
+  .recolhida .side .side-topo .brand{padding:0}
+  .recolhida .nav-btn{justify-content:center;padding:0}
+  .recolhida .nav-btn .count{position:absolute;top:2px;right:0;min-width:18px;height:18px;padding:0 4px;font-size:11px;line-height:18px}
+  .recolhida .user-chip{justify-content:center;padding-inline:0}
+  .recolhida .logout{display:grid;place-items:center;padding:0}
+}
+@media(max-width:760px){.recolher{display:none}}
+
+.topbar{align-items:flex-start;margin-bottom:24px}
+.resumo{margin:7px 0 0;color:#a7afbc;font-size:15.5px}
+.resumo em{color:#ff8b93;font-style:normal;font-weight:600}
+.topbar,.home-barra{max-width:1320px}
+.home-barra{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:26px;border-bottom:1px solid #1f252e}
+.home-abas{display:flex;gap:26px}
+.home-abas button{display:flex;min-height:46px;align-items:center;gap:8px;margin-bottom:-1px;padding:0;border:0;border-bottom:2px solid transparent;color:#98a1b0;background:transparent;font:600 15.5px "Albert Sans",sans-serif;cursor:pointer}
+.home-abas button:hover{color:#fff}
+.home-abas button.on{border-color:#fff;color:#fff}
+.home-abas b{font-weight:500;opacity:.7}
+.home-busca{display:flex;width:min(320px,45%);align-items:center;gap:9px;color:#8b94a3}
+.home-busca input{flex:1;min-width:0;height:44px;padding:0;border:0;color:#f3f5f8;background:transparent;font:500 14.5px "Albert Sans",sans-serif;outline:0}
+.home-busca input::placeholder{color:#8b94a3}
+.home-busca:focus-within{color:#fff;box-shadow:0 2px 0 #fff}
+#home-listas .queue-section{margin-bottom:30px}
+
+/* Esperando resgate chama atenção; em produção fica compacto. */
+.tk:not(.tk-destacada){--fichas:62px minmax(0,2fr) minmax(0,1fr) minmax(0,.75fr)}
+.tk-destacada{min-height:80px}
+.tk-destacada .tk-lateral{padding-block:11px}
+.tk-destacada .tk-titulo{padding-block:8px;gap:3px}
+.tk-destacada .tk-titulo>strong{-webkit-line-clamp:1;font-size:22px;line-height:1.08}
+.tk-destacada .tk-campo{margin-block:12px}
+.tk-destacada .tk-campo b{font-size:17.5px}
+.tk-destacada .tk-prazo b{white-space:nowrap}
+.tk-destacada .tk-canhoto{padding-block:11px}
+.tk-destacada .tk-acao{gap:4px}
+.tk-destacada .tk-tempo{order:2;font:500 12.5px "Albert Sans",sans-serif}
+.tk-destacada .tk-tempo small{margin-left:4px;font-size:12.5px}
+@container (max-width:1000px){
+  .tk:not(.tk-destacada){--fichas:58px minmax(0,1.9fr) minmax(0,1fr) minmax(0,.75fr)}
+  .tk-destacada{--fichas:58px minmax(0,1.6fr) minmax(0,.9fr) minmax(0,.85fr)}
+  .tk-destacada .tk-resp{display:flex}
+  .tk-destacada .tk-pessoa{display:none}
+  .tk-destacada .tk-tempo small{display:inline}
+}
+@container (max-width:680px){
+  .tk,.tk:not(.tk-destacada),.tk-destacada{--fichas:34px minmax(0,1fr)}
+  .tk-destacada .tk-resp{display:none}
+  .tk-destacada .tk-titulo>strong{-webkit-line-clamp:2;font-size:19px}
+  .tk-destacada .tk-prazo{margin-block:0 11px}
+}
+@media(max-width:760px){
+  .home-barra{flex-direction:column-reverse;align-items:stretch;gap:4px}
+  .home-busca{width:100%}
+  .home-busca input{font-size:16px}
+}
+/* O prazo atrasado é o texto mais comprido: a coluna dele nunca fica menor que o selo. */
+.tk-destacada{--fichas:62px minmax(0,1.7fr) minmax(0,1fr) minmax(0,.85fr) 158px}
+.tk-destacada .tk-prazo.atrasada b,.tk-destacada .tk-prazo.hoje b{font-size:16px}
+@container (max-width:1000px){.tk-destacada{--fichas:58px minmax(0,1.6fr) minmax(0,.9fr) 150px}}
+@container (max-width:680px){.tk-destacada{--fichas:34px minmax(0,1fr)}}
+@media(max-width:760px){
+  .topbar .eyebrow{white-space:nowrap}
+  .topbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px}
+  .topbar>div:first-child{display:contents!important}
+  .topbar>div:first-child>div{grid-column:1/-1;grid-row:2}
+  .topbar .mobile-menu{justify-self:start}
+  .topbar .top-actions{grid-column:2;grid-row:1}
+}
+@container (max-width:680px){.tk-destacada .tk-tempo,.tk-destacada .tk-tempo small{white-space:normal}.tk-destacada .tk-tempo small{display:block;margin:0}}

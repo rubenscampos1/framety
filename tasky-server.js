@@ -532,7 +532,8 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
       const avisos = T().tarefas.filter((t) => !t.excluido_em).filter((t) => {
         const seq = Number(t.seq) || Number(String(t.codigo || '').replace(/\D/g, '')) || 0;
         return seq > n && t.criador_id !== u.id && (u.admin || (u.equipe && t.time_id === u.equipe));
-      }).slice(-50).map((t) => ({ seq: Number(t.seq) || Number(String(t.codigo || '').replace(/\D/g, '')) || 0,
+      }).slice(-50).map((t) => ({ origem: (timePorId((usuarioPorId(t.criador_id) || {}).equipe) || {}).nome || '',
+        cor: (timePorId(t.time_id) || {}).cor || '', seq: Number(t.seq) || Number(String(t.codigo || '').replace(/\D/g, '')) || 0,
         id: t.id, slug: t.slug, codigo: t.codigo, cliente: t.cliente, tipo: (tipoPorId(t.tipo_id) || {}).nome || 'Task',
         urgencia: t.urgencia, time: (timePorId(t.time_id) || {}).nome || '', por: membro(usuarioPorId(t.criador_id) || { id: t.criador_id, nome: 'Usuário removido' }) }));
       return { seq: sequencia, avisos };

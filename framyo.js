@@ -397,6 +397,8 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
   // ── admin: usuários e configurações ─────────────────────────────────────────
   const limpaAbas = (abas) => [...new Set((Array.isArray(abas) ? abas : []).map(String)
     .filter(x => /^[a-z0-9_-]{2,40}$/.test(x)).slice(0, 50))];
+  // A mesma regra da tela do programa: sem lista, vale o padrão (marketing só vê o calendário).
+  const temAba = (u, aba) => Array.isArray(u.abas) ? u.abas.includes(aba) : !(u.marketing && !u.admin);
   function novoUsuario(b, admin) {
     const usuario = limpaApelido(b.usuario);
     if (!apelidoValido(usuario)) throw falha(400, 'Usuário: 2 a 40 letras minúsculas, números, ponto, hífen ou sublinhado.');
@@ -926,8 +928,10 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
     res.json({ seq: D().seq, agora: agora(), modo: D().config.notificacoes, eventos, atualizar: forcar,
                chat: chatApi ? chatApi.resumo(u, chatVisto) : null,
                posts: postsApi ? postsApi.avisosPara(u, postsVisto) : null,
-               tasky: taskyApi ? taskyApi.avisosPara(u, taskyVisto === null ? Number.MAX_SAFE_INTEGER : taskyVisto) : null,
-               tasky_mov: taskyApi ? taskyApi.movimentosPara(u, taskyMovVisto) : null,
+               // Tasky desligado no painel de usuários: só o número atual, sem avisos
+               // (ao ligar, a pessoa não recebe os antigos de uma vez).
+               tasky: taskyApi ? taskyApi.avisosPara(u, taskyVisto === null || !temAba(u, 'tasky') ? Number.MAX_SAFE_INTEGER : taskyVisto) : null,
+               tasky_mov: taskyApi ? taskyApi.movimentosPara(u, temAba(u, 'tasky') ? taskyMovVisto : null) : null,
                youtube: youtube.avisosPara(u, youtubeVisto),
                versao: pub && pub.versao ? { versao: pub.versao, notas: pub.notas || '', tamanho: pub.tamanho } : null });
   }));

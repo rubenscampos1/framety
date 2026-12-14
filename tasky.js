@@ -25,7 +25,7 @@
     history.replaceState({}, '', location.pathname + location.search);
   }
   const raizTasky = location.hostname.toLowerCase() === 'tasky.framety.com.br' ? '' : '/tasky';
-  let state = { token: localStorage.getItem(tokenKey), usuario: null, times: [], tipos: [], membros: [], tarefas: [], aba: 'painel', filtro: 'ativas', busca: '', detalhe: null, admin: null, side: false, concluidasN: 3, authMode: 'login', cadastroOk: '', cadastros_pendentes: 0, semConexao: '' };
+  let state = { token: localStorage.getItem(tokenKey), usuario: null, times: [], tipos: [], membros: [], tarefas: [], aba: 'painel', filtro: 'ativas', busca: '', detalhe: null, admin: null, side: false, concluidasN: 3, authMode: 'login', cadastroOk: '', cadastros_pendentes: 0, semConexao: '', visao: 'recebidas', buscaHome: '', recolhida: localStorage.getItem('tasky_lateral') === 'recolhida' };
   let streamAbort = null, streamToken = null, recargaTimer = null;
 
   async function api(path, opt = {}) {
@@ -149,15 +149,27 @@
     </section><aside class="auth-visual"><div class="auth-demo"><div class="demo-top"><span class="demo-live"><i></i> fluxo ativo</span><span>${new Date().toLocaleDateString('pt-BR')}</span></div><div class="demo-title"><span>Agora na equipe</span><strong>Trabalho em movimento.</strong></div><div class="demo-card card-one"><i class="demo-priority red"></i><div><small>TASK-0031 · URGENTE</small><b>Correção em vídeo imersivo</b><span>Ultratour · resgatada por Lucas</span></div><em>1h 24m</em></div><div class="demo-card card-two"><i class="demo-priority blue"></i><div><small>TASK-0032 · NORMAL</small><b>Animação de imagens com IA</b><span>Framety · aguardando resgate</span></div><em>08:42</em></div><div class="demo-card card-three"><i class="demo-priority cyan"></i><div><small>TASK-0030 · CONCLUÍDA</small><b>Nova versão de vídeo imersivo</b><span>Programação · entregue</span></div><em>✓</em></div><div class="auth-quote"><span class="eyebrow">FRAMETY WORKFLOW</span><strong>Uma fila clara.<br>Um dono. Um prazo.</strong><p>A task chega para o time inteiro. Quem estiver disponível resgata e assume a entrega.</p></div></div></aside></div>`;
   }
 
+  const icone = (d) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+  const ICONES = {
+    time: icone('<path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/><path d="M14 5v3M14 11v2M14 16v3"/>'),
+    pessoa: icone('<circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>'),
+    historico: icone('<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5M12 8v4l2.8 2"/>'),
+    geral: icone('<rect x="4" y="4" width="7" height="9" rx="1.5"/><rect x="13" y="4" width="7" height="5" rx="1.5"/><rect x="4" y="15" width="7" height="5" rx="1.5"/><rect x="13" y="11" width="7" height="9" rx="1.5"/>'),
+    config: icone('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
+    lateral: icone('<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M9.5 5v14"/>'),
+    sair: icone('<path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 8l-4 4 4 4M6 12h9"/>'),
+    busca: icone('<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>'),
+  };
   function side() {
     const u = state.usuario, ativas = recebidasDoTime().filter((t) => !encerrada(t)).length;
     const nomeTime = timeInfo(u.equipe).nome;
-    return `<aside class="side ${state.side ? 'open' : ''}"><div class="brand"><span class="brand-mark">T</span>Tasky</div><nav>
-      <button class="nav-btn ${state.aba==='painel'?'on':''}" data-nav="painel">▦ ${esc(nomeTime)} <span class="count">${ativas}</span></button>
-      <button class="nav-btn ${state.aba==='minha'?'on':''}" data-nav="minha">◇ Minha página</button>
-      <button class="nav-btn ${state.aba==='historico'?'on':''}" data-nav="historico">◷ Histórico</button>
-      ${u.admin ? `<button class="nav-btn ${state.aba==='admin'?'on':''}" data-nav="admin">◎ Painel geral</button><button class="nav-btn ${state.aba==='config'?'on':''}" data-nav="config">⚙ Configurações ${state.cadastros_pendentes?`<span class="count alert-count">${state.cadastros_pendentes}</span>`:''}</button>` : ''}
-    </nav><div class="side-foot"><div class="user-chip"><div class="avatar">${iniciais(u.nome)}</div><div><strong>${esc(u.nome)}</strong><span>${esc((state.times.find(x=>x.id===u.equipe)||{}).nome || (u.admin?'Administrador':'Sem time'))}</span></div></div>${dentroFramePlus?'':`<button class="btn ghost small logout" id="logout">Sair</button>`}</div></aside>`;
+    const item = (aba, nome, icone, selo = '') => `<button class="nav-btn ${state.aba===aba?'on':''}" data-nav="${aba}" title="${esc(nome)}">${icone}<span class="nav-nome">${esc(nome)}</span>${selo}</button>`;
+    return `<aside class="side ${state.side ? 'open' : ''}"><div class="side-topo"><div class="brand"><span class="brand-mark">T</span><span class="nav-nome">Tasky</span></div><button class="recolher" id="recolher" aria-label="${state.recolhida?'Expandir':'Recolher'} menu lateral" title="${state.recolhida?'Expandir':'Recolher'} menu" aria-expanded="${!state.recolhida}">${ICONES.lateral}</button></div><nav>
+      ${item('painel', nomeTime, ICONES.time, ativas?`<span class="count">${ativas}</span>`:'')}
+      ${item('minha', 'Minha página', ICONES.pessoa)}
+      ${item('historico', 'Histórico', ICONES.historico)}
+      ${u.admin ? item('admin', 'Painel geral', ICONES.geral) + item('config', 'Configurações', ICONES.config, state.cadastros_pendentes?`<span class="count alert-count">${state.cadastros_pendentes}</span>`:'') : ''}
+    </nav><div class="side-foot"><div class="user-chip" title="${esc(u.nome)}"><div class="avatar">${iniciais(u.nome)}</div><div class="nav-nome"><strong>${esc(u.nome)}</strong><span>${esc((state.times.find(x=>x.id===u.equipe)||{}).nome || (u.admin?'Administrador':'Sem time'))}</span></div></div>${dentroFramePlus?'':`<button class="btn ghost small logout" id="logout" title="Sair"><span class="nav-nome">Sair</span><span class="so-recolhida">${ICONES.sair}</span></button>`}</div></aside>`;
   }
   function recebidasDoTime() { const u = state.usuario; return u.admin && !u.equipe ? state.tarefas : state.tarefas.filter((t) => t.time.id === u.equipe); }
   function metricas(lista) {
@@ -179,6 +191,8 @@
     const [r, g, b] = [0, 2, 4].map((i) => { const v = parseInt(m[1].slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.2 ? '#14161a' : '#ffffff';
   }
+  // A cor do ingresso é a do time que recebe a task, como está em Configurações.
+  const corDaTask = (t) => (state.times.find((x) => x.id === t.time.id) || t.time).cor || '#788395';
   // Código de barras decorativo: o desenho muda com o número da task, mas não é para leitura.
   function barras(codigo, direcao = 'bottom') {
     let h = 7; for (const c of String(codigo)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
@@ -189,13 +203,13 @@
   const diaCurto = (v) => new Date(v).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace(' de ', ' ').replace('.', '');
   const prazoCurto = (t) => { const p = prazoInfo(t); return p.classe || !t.prazo ? p.texto : diaCurto(`${t.prazo}T00:00:00`); };
   function filaCard(t) {
-    const disponivel = t.status === 'aberta' && !t.responsavel, time = timeInfo(t.criador.equipe), prazo = prazoInfo(t);
+    const disponivel = t.status === 'aberta' && !t.responsavel, time = timeInfo(t.criador.equipe), cor = corDaTask(t), prazo = prazoInfo(t);
     const acao = t.permissoes.resgatar ? `<button class="tk-btn" data-claim="${t.id}">Resgatar</button>` : `<span class="tk-status ${t.status}">${disponivel ? 'Na fila' : statusNome(t.status)}</span>`;
-    return `<article class="tk ${disponivel?'':'tk-papel'} ${t.responsavel?'tk-destacada':''} ${t.permissoes.resgatar?'tk-rasgavel':''}" style="--team:${esc(time.cor)};--tinta:${tintaPara(time.cor)}" data-open="${t.id}" tabindex="0">
+    return `<article class="tk ${disponivel?'':'tk-papel'} ${t.responsavel?'tk-destacada':''} ${t.permissoes.resgatar?'tk-rasgavel':''}" style="--team:${esc(cor)};--tinta:${tintaPara(cor)}" data-open="${t.id}" tabindex="0">
       <div class="tk-corpo"><div class="tk-lateral">${barras(t.codigo)}<span>${esc(t.codigo)}</span></div>
       <div class="tk-titulo"><strong>${esc(t.tipo.nome)}</strong><div><span class="tk-cliente">${esc(t.cliente||'Sem cliente')}</span>${t.quantidade?`<span class="tk-selo">${t.quantidade} ${t.quantidade===1?'imagem':'imagens'}</span>`:''}${['alta','urgente'].includes(t.urgencia)?`<span class="tk-selo cheio">${t.urgencia}</span>`:''}</div></div>
-      <div class="tk-campo tk-pessoa"><small>Solicitante</small><b>${esc(t.criador.nome)}</b><small>${esc(time.nome)} para ${esc(t.time.nome)}</small></div>
-      <div class="tk-campo tk-resp"><small>Responsável</small><b>${t.responsavel?esc(t.responsavel.nome):'Ninguém ainda'}</b></div>
+      <div class="tk-campo tk-pessoa"><small>Solicitante</small><b>${esc(t.criador.nome)}</b><small>${state.aba==='painel'&&state.visao==='recebidas'?`do time ${esc(time.nome)}`:`${esc(time.nome)} para ${esc(t.time.nome)}`}</small></div>
+      ${t.responsavel?`<div class="tk-campo tk-resp"><small>Responsável</small><b>${esc(t.responsavel.nome)}</b></div>`:''}
       ${t.status==='concluida'&&t.concluido_em?`<div class="tk-campo tk-prazo"><small>Concluída</small><b>${diaCurto(t.concluido_em)}</b></div>`:`<div class="tk-campo tk-prazo ${prazo.classe}"><small>Prazo</small><b>${prazoCurto(t)}</b></div>`}</div>
       <div class="tk-canhoto"><div class="tk-acao"><div class="tk-tempo" data-clock="${t.id}">${tempo(t)}<small>${disponivel?'na fila':'até o resgate'}</small></div>${acao}</div>${barras(t.codigo+'b')}</div>
     </article>`;
@@ -207,15 +221,28 @@
     if (!lista.length && !vazio) return '';
     return `<section class="queue-section ${classe}"><header class="queue-heading"><h3>${titulo}</h3><span class="queue-count">${lista.length}</span></header><div class="queue-stack">${lista.length?lista.map(filaCard).join(''):`<div class="queue-empty compact">${vazio}</div>`}</div></section>`;
   }
+  function divisaoDaHome() {
+    const meuTime = state.usuario.equipe, recebidas = recebidasDoTime().filter((t) => !encerrada(t)).sort(porPrioridade);
+    return { recebidas, enviadas: state.tarefas.filter((t) => meuTime && t.criador.equipe === meuTime && t.time.id !== meuTime && !encerrada(t)).sort(porPrioridade) };
+  }
+  // Uma frase com o que pede atenção agora, no lugar de vários números soltos.
+  function resumoDoDia() {
+    const { recebidas } = divisaoDaHome(), fila = recebidas.filter((t) => !t.responsavel).length;
+    const n = (c) => recebidas.filter((t) => prazoInfo(t).classe === c).length, atrasadas = n('atrasada'), hoje = recebidas.filter((t) => t.prazo === hojeLocal()).length;
+    const partes = [fila && `${fila} esperando resgate`, atrasadas && `<em>${atrasadas} ${atrasadas===1?'atrasada':'atrasadas'}</em>`, hoje && `${hoje} para hoje`].filter(Boolean);
+    return partes.length ? partes.join(', ').replace(/, ([^,]*)$/, ' e $1') + '.' : recebidas.length ? 'Tudo em produção e dentro do prazo.' : 'Nada pendente para o seu time.';
+  }
+  function listasDaHome() {
+    const todas = divisaoDaHome(), q = state.buscaHome.trim().toLowerCase(), enviadas = state.visao === 'enviadas';
+    const lista = todas[enviadas ? 'enviadas' : 'recebidas'].filter((t) => !q || [t.codigo, t.tipo.nome, t.cliente, t.comentario, t.time.nome, t.criador.nome, timeInfo(t.criador.equipe).nome, t.responsavel && t.responsavel.nome].join(' ').toLowerCase().includes(q));
+    if (q && !lista.length) return '<div class="queue-empty compact"><strong>Nada encontrado.</strong><p>Nenhuma task combina com essa busca.</p></div>';
+    const fila = lista.filter((t) => !t.responsavel), producao = lista.filter((t) => t.responsavel);
+    return secaoFila('Esperando resgate', fila, q ? '' : enviadas ? (producao.length ? '' : '<strong>Nenhum pedido em aberto.</strong><p>O que sua equipe pedir a outros times aparece aqui.</p>') : '<strong>Fila zerada.</strong><p>Quando outro time pedir algo, a task aparece aqui.</p>')
+      + secaoFila('Em produção', producao, '');
+  }
   function homeTime() {
-    const meuTime = state.usuario.equipe;
-    const recebidas = recebidasDoTime().filter((t) => !encerrada(t)).sort(porPrioridade);
-    const jaListadas = new Set(recebidas.map((t) => t.id));
-    const enviadas = state.tarefas.filter((t) => meuTime && t.criador.equipe === meuTime && !encerrada(t) && !jaListadas.has(t.id)).sort(porPrioridade);
-    const naFila = recebidas.filter((t) => t.status === 'aberta' && !t.responsavel), emProducao = recebidas.filter((t) => !naFila.includes(t));
-    return secaoFila('Esperando resgate', naFila, '<strong>Fila zerada.</strong><p>Quando outro time pedir algo, a task aparece aqui.</p>')
-      + secaoFila('Em produção', emProducao, '')
-      + secaoFila('Enviadas pelo meu time', enviadas, '<strong>Nenhum pedido em aberto.</strong><p>O que sua equipe pedir a outros times aparece aqui.</p>', 'team-work-section');
+    const { recebidas, enviadas } = divisaoDaHome(), aba = (id, nome, n) => `<button class="${state.visao===id?'on':''}" data-visao="${id}" aria-pressed="${state.visao===id}">${nome}<b>${n}</b></button>`;
+    return `<div class="home-barra"><div class="home-abas">${aba('recebidas', 'Recebidas', recebidas.length)}${aba('enviadas', 'Enviadas', enviadas.length)}</div><label class="home-busca">${ICONES.busca}<input id="busca-home" type="search" value="${esc(state.buscaHome)}" placeholder="Buscar task, cliente ou pessoa" aria-label="Buscar"></label></div><div id="home-listas">${listasDaHome()}</div>`;
   }
   function listaTasks(itens) { return itens.length ? itens.map(filaCard).join('') : `<div class="empty"><strong>Nada por aqui.</strong>${state.busca?'Nenhuma task combina com essa busca.':'As tasks que combinam com este filtro aparecerão aqui.'}</div>`; }
   function painel(lista = state.tarefas) {
@@ -249,12 +276,12 @@
     const titulo = state.aba==='historico'?'Histórico':state.aba==='admin'?'Painel geral':state.aba==='config'?'Configurações':state.aba==='minha'?`${saudacao()}, ${esc(state.usuario.nome.split(' ')[0])}`:`${saudacao()}, ${esc(state.usuario.nome.split(' ')[0])}`;
     const partes = new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'2-digit'}).formatToParts(new Date());
     const hoje = `${partes.find(x=>x.type==='weekday').value}, dia ${partes.find(x=>x.type==='day').value}`.toUpperCase();
-    return `<div class="shell">${side()}${state.side?'<div class="side-veil" id="side-veil"></div>':''}<main class="main"><header class="topbar"><div style="display:flex;gap:12px"><button class="btn ghost mobile-menu" id="menu" aria-label="Abrir menu">☰</button><div><span class="eyebrow">${state.aba==='painel'||state.aba==='minha'?hoje:'TASKY · FRAMETY'}</span><h1>${titulo}</h1></div></div><div class="top-actions">${dentroFramePlus?'<button class="btn ghost" id="recarregar" title="Recarregar o Tasky" aria-label="Recarregar o Tasky"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4.5V11h-6.5"/></svg></button>':''}<button class="btn" id="new-task"><span>＋</span> Nova task</button></div></header><section id="content">${state.aba==='painel'?homeTime():state.aba==='minha'?minhaPagina():state.aba==='config'?configPainel():state.aba==='admin'?adminPainel():painel()}</section></main>${state.detalhe?drawer(state.detalhe):''}</div>`;
+    return `<div class="shell ${state.recolhida?'recolhida':''}">${side()}${state.side?'<div class="side-veil" id="side-veil"></div>':''}<main class="main"><header class="topbar"><div style="display:flex;gap:12px"><button class="btn ghost mobile-menu" id="menu" aria-label="Abrir menu">☰</button><div><span class="eyebrow">${state.aba==='painel'||state.aba==='minha'?hoje:'TASKY · FRAMETY'}</span><h1>${titulo}</h1>${state.aba==='painel'?`<p class="resumo">${resumoDoDia()}</p>`:''}</div></div><div class="top-actions">${dentroFramePlus?'<button class="btn ghost" id="recarregar" title="Recarregar o Tasky" aria-label="Recarregar o Tasky"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4.5V11h-6.5"/></svg></button>':''}<button class="btn" id="new-task"><span>＋</span> Nova task</button></div></header><section id="content">${state.aba==='painel'?homeTime():state.aba==='minha'?minhaPagina():state.aba==='config'?configPainel():state.aba==='admin'?adminPainel():painel()}</section></main>${state.detalhe?drawer(state.detalhe):''}</div>`;
   }
   // Ao editar, o tipo atual continua na lista mesmo que tenha sido desativado.
   function tiposDoForm(base) { return base && !state.tipos.some((t) => t.id === base.tipo.id) ? [...state.tipos, base.tipo] : state.tipos; }
   function modalNova(base, editando = false) {
-    const propria = state.usuario.equipe, time = timeInfo(editando && base ? base.criador.equipe : propria);
+    const propria = state.usuario.equipe, time = { cor: base ? corDaTask(base) : '#cfcabb' };
     return `<div class="modal-wrap" id="modal"><form class="tv tv-form" id="task-form" data-edit="${editando&&base?base.id:''}" style="--team:${esc(time.cor)};--tinta:${tintaPara(time.cor)}" role="dialog" aria-labelledby="task-modal-title">
       <header class="tv-topo"><div class="tv-codigo">${barras(editando?base.codigo:'nova task','right')}<span>${editando?esc(base.codigo):'Novo pedido'}</span></div><button type="button" class="tv-fechar" data-close aria-label="Fechar">×</button><h2 id="task-modal-title">${base?esc(base.tipo.nome):'Nova task'}</h2></header>
       <div class="tv-corpo"><div class="tv-campos">
@@ -284,7 +311,7 @@
     if (state.guiaDe !== t.id) { state.guiaDe = t.id; state.guia = 'pedido'; }
     const guias = [['pedido', 'Pedido'], ['arquivos', 'Arquivos', t.arquivos.length], ['chat', 'Chat', msgs.length], ['historico', 'Histórico']];
     const painel = (id, html) => `<section class="tv-painel p-${id}" id="painel-${id}" role="tabpanel" aria-labelledby="guia-${id}" ${state.guia===id?'':'hidden'}>${html}</section>`;
-    return `<div class="drawer-wrap" id="drawer"><aside class="tv" data-task="${t.id}" role="dialog" aria-label="${esc(t.codigo)}" style="--team:${esc(solicitante.cor)};--tinta:${tintaPara(solicitante.cor)}">
+    return `<div class="drawer-wrap" id="drawer"><aside class="tv" data-task="${t.id}" role="dialog" aria-label="${esc(t.codigo)}" style="--team:${esc(corDaTask(t))};--tinta:${tintaPara(corDaTask(t))}">
       <header class="tv-topo"><div class="tv-codigo">${barras(t.codigo,'right')}<span>${esc(t.codigo)}</span></div>${state.usuario?'<button class="tv-fechar" data-close-detail aria-label="Fechar">×</button>':''}
         <h2>${esc(t.tipo.nome)}</h2><div class="tv-sub"><span class="tk-cliente">${esc(t.cliente||'Sem cliente')}</span>${t.quantidade?`<span class="tk-selo">${t.quantidade} ${t.quantidade===1?'imagem':'imagens'}</span>`:''}${['alta','urgente'].includes(t.urgencia)?`<span class="tk-selo cheio">${t.urgencia}</span>`:''}</div></header>
       <div class="tv-corpo">
@@ -376,9 +403,13 @@
     const sair=$('#logout'); if(sair) sair.onclick=()=>{if(streamAbort)streamAbort.abort();fetch('/api/framyo/logout',{method:'POST',headers:{Authorization:`Bearer ${state.token}`}}).catch(()=>{});localStorage.removeItem(tokenKey);state={...state,token:null,usuario:null,detalhe:null,publica:null,semLink:''};history.replaceState({},'',raizTasky || '/');render()};
     const menu=$('#menu'); if(menu) menu.onclick=()=>{state.side=!state.side;render()};
     const veu=$('#side-veil'); if(veu) veu.onclick=()=>{state.side=false;render()};
-    $$('[data-nav]').forEach(b=>b.onclick=async()=>{state.aba=b.dataset.nav;state.side=false;state.filtro='todas';state.busca='';if(state.aba==='config')await carregarAdmin();else render()});
+    $$('[data-nav]').forEach(b=>b.onclick=async()=>{state.aba=b.dataset.nav;state.side=false;state.filtro='todas';state.busca='';state.buscaHome='';if(state.aba==='config')await carregarAdmin();else render()});
     $$('[data-filter]').forEach(b=>b.onclick=()=>{state.filtro=b.dataset.filter;render()});
     const limite=$('#completed-limit'); if(limite) limite.onchange=()=>{state.concluidasN=Number(limite.value)||3;render()};
+    $$('[data-visao]').forEach(b=>b.onclick=()=>{state.visao=b.dataset.visao;render()});
+    const buscaHome=$('#busca-home'); if(buscaHome) buscaHome.oninput=()=>{state.buscaHome=buscaHome.value;$('#home-listas').innerHTML=listasDaHome();bind()};
+    const recolher=$('#recolher'); if(recolher) recolher.onclick=()=>{state.recolhida=!state.recolhida;try{localStorage.setItem('tasky_lateral',state.recolhida?'recolhida':'aberta')}catch(_){}
+      $('.shell').classList.toggle('recolhida',state.recolhida);const n=state.recolhida?'Expandir':'Recolher';recolher.title=`${n} menu`;recolher.setAttribute('aria-label',`${n} menu lateral`);recolher.setAttribute('aria-expanded',String(!state.recolhida))};
     const busca=$('#search'); if(busca) busca.oninput=()=>{state.busca=busca.value;$('#task-list').innerHTML=listaTasks(filtradas(state.tarefas));bind()};
     $$('[data-open]').forEach(x=>{x.onclick=()=>abrir(x.dataset.open);if(x.tagName!=='BUTTON')x.onkeydown=e=>{if(e.key==='Enter'&&e.target===x)abrir(x.dataset.open)}});
     // O endereço leva a sessão de volta: dentro do FramePlus ela pode não sobreviver ao recarregamento.
@@ -390,6 +421,8 @@
     $$('[data-guia]').forEach(b=>b.onclick=()=>{state.guia=b.dataset.guia;$$('[data-guia]').forEach(x=>x.setAttribute('aria-selected',String(x===b)));$$('.tv-painel').forEach(x=>{x.hidden=x.id!==`painel-${state.guia}`});const c=$('.tv .chat');if(state.guia==='chat'&&c)c.scrollTop=c.scrollHeight});
     $$('[data-close-detail]').forEach(x=>x.onclick=fecharFicha);
     const fundo=$('#drawer'); if(fundo) fundo.onmousedown=e=>{if(e.target===fundo)fecharFicha()};
+    // O cadastro veste a cor do time escolhido.
+    const destino=$('#task-destination'); if(destino) destino.onchange=()=>{const cor=destino.value?timeInfo(destino.value).cor:'#cfcabb',f=$('#task-form');f.style.setProperty('--team',cor);f.style.setProperty('--tinta',tintaPara(cor))};
     const tipo=$('#tipo-select'); if(tipo){const q=()=>{const pede=tipo.selectedOptions[0]?.dataset.qtd==='true',campo=$('#qtd-field input');$('#qtd-field').style.display=pede?'block':'none';campo.disabled=!pede;campo.required=pede;$('#task-modal-title').textContent=tipo.value?tipo.selectedOptions[0].textContent:'Nova task'};tipo.onchange=q;q()}
     $$('[data-edit-task]').forEach(b=>b.onclick=()=>abrirModal(state.detalhe,true));
     const tf=$('#task-form'); if(tf)tf.onsubmit=e=>{
@@ -426,6 +459,12 @@
   }
   window.addEventListener('keydown',(e)=>{if(e.key!=='Escape')return;const modal=$('#modal');if(modal){if(!$('[data-enviando]',modal))modal.remove();return}fecharFicha()});
   window.addEventListener('popstate',()=>{const m=location.pathname.match(/^\/(?:tasky\/)?t\/([^/]+)/);if(m&&state.token)abrir(m[1],false);else if(m)abrirPublica();else{state.detalhe=null;render()}});
+  // O FramePlus pede para abrir a task do aviso clicado. Só abre uma task que a
+  // pessoa já pode ver, então qualquer origem é inofensiva; o código é conferido.
+  window.addEventListener('message',(e)=>{
+    if(window.self===window.top||e.source!==window.parent||!e.data||e.data.tipo!=='tasky_abrir'||!/^[\w-]{4,40}$/.test(e.data.slug||''))return;
+    const tentar=(n)=>{if(state.usuario){if($('#modal'))return toast('Termine ou feche o cadastro para ver a nova task.');abrir(e.data.slug)}else if(n)setTimeout(()=>tentar(n-1),300)};tentar(20);
+  });
   setInterval(()=>{if(!state.usuario)return;$$('[data-clock]').forEach(el=>{const t=state.tarefas.find(x=>x.id===el.dataset.clock);if(t)el.childNodes[0].nodeValue=tempo(t)})},60000);
   carregar();
 })();
