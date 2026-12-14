@@ -141,12 +141,17 @@
 
   function authView() {
     const cadastro = state.authMode === 'cadastro';
-    return `<div class="auth"><div class="ambient ambient-a"></div><div class="ambient ambient-b"></div><section class="auth-card"><div class="brand"><span class="brand-mark">T</span>Tasky <em>by Framety</em></div>
-      <h1>O trabalho<br>encontra o time.</h1><p class="auth-copy">Pedidos do dia a dia, formalizados, acompanhados e resolvidos sem se perder em conversas.</p>
-      <div class="auth-tabs"><button class="${cadastro?'':'on'}" data-auth-mode="login">Entrar</button><button class="${cadastro?'on':''}" data-auth-mode="cadastro">Criar conta</button></div>
-      ${state.semLink?`<div class="error">${esc(state.semLink)}</div>`:''}${state.cadastroOk?`<div class="success">${esc(state.cadastroOk)}</div>`:''}
-      ${cadastro?`<form id="cadastro"><div class="field"><label>Seu nome</label><input name="nome" autocomplete="name" required maxlength="80" placeholder="Ex.: Ana Souza"></div><div class="field"><label>Crie uma senha</label><input name="senha" type="password" autocomplete="new-password" required minlength="4" placeholder="Mínimo de 4 caracteres"></div><button class="btn" style="width:100%">Solicitar cadastro</button><small class="auth-help">Um administrador escolherá seu time e aprovará o acesso.</small></form>`:`<form id="login"><div class="field"><label>Nome</label><input name="nome" autocomplete="username" required placeholder="Ex.: Rubens Campos"></div><div class="field"><label>Senha</label><input name="senha" type="password" autocomplete="current-password" required></div><button class="btn" style="width:100%">Entrar no Tasky</button></form>`}
-    </section><aside class="auth-visual"><div class="auth-demo"><div class="demo-top"><span class="demo-live"><i></i> fluxo ativo</span><span>${new Date().toLocaleDateString('pt-BR')}</span></div><div class="demo-title"><span>Agora na equipe</span><strong>Trabalho em movimento.</strong></div><div class="demo-card card-one"><i class="demo-priority red"></i><div><small>TASK-0031 · URGENTE</small><b>Correção em vídeo imersivo</b><span>Ultratour · resgatada por Lucas</span></div><em>1h 24m</em></div><div class="demo-card card-two"><i class="demo-priority blue"></i><div><small>TASK-0032 · NORMAL</small><b>Animação de imagens com IA</b><span>Framety · aguardando resgate</span></div><em>08:42</em></div><div class="demo-card card-three"><i class="demo-priority cyan"></i><div><small>TASK-0030 · CONCLUÍDA</small><b>Nova versão de vídeo imersivo</b><span>Programação · entregue</span></div><em>✓</em></div><div class="auth-quote"><span class="eyebrow">FRAMETY WORKFLOW</span><strong>Uma fila clara.<br>Um dono. Um prazo.</strong><p>A task chega para o time inteiro. Quem estiver disponível resgata e assume a entrega.</p></div></div></aside></div>`;
+    const guia = (modo, nome) => `<button type="button" role="tab" aria-selected="${cadastro === (modo === 'cadastro')}" data-auth-mode="${modo}">${nome}</button>`;
+    return `<main class="entrada"><form class="tv tv-entrada" id="${cadastro?'cadastro':'login'}">
+      <header class="tv-topo">${barras('framety tasky','right')}<h1>Tasky</h1></header>
+      <div class="tv-corpo">
+        <div class="tv-guias" role="tablist">${guia('login','Entrar')}${guia('cadastro','Criar conta')}</div>
+        ${state.semLink?`<div class="error">${esc(state.semLink)}</div>`:''}${state.cadastroOk?`<div class="success" role="status">${esc(state.cadastroOk)}</div>`:''}
+        <div class="field"><label for="auth-nome">Nome</label><input id="auth-nome" name="nome" autocomplete="${cadastro?'name':'username'}" required maxlength="${cadastro?80:150}" value="${esc(state.authNome||'')}"></div>
+        <div class="field"><label for="auth-senha">Senha</label><input id="auth-senha" name="senha" type="password" required ${cadastro?'autocomplete="new-password" minlength="4" placeholder="Mínimo de 4 caracteres"':'autocomplete="current-password"'}></div>
+      </div>
+      <div class="tv-canhoto"><button class="btn principal">${cadastro?'Pedir acesso':'Entrar'}</button></div>
+    </form></main>`;
   }
 
   const icone = (d) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
@@ -396,9 +401,9 @@
   function abrirModal(base, editando) { $('#modal')?.remove(); document.body.insertAdjacentHTML('beforeend', modalNova(base, editando)); bind(); $('#task-form select:not([disabled])')?.focus(); }
   async function carregarAdmin(){ const j=await api('/admin'); state.admin=j; state.cadastros_pendentes=(j.cadastros||[]).length; render(); }
   function bind() {
-    $$('[data-auth-mode]').forEach(b=>b.onclick=()=>{state.authMode=b.dataset.authMode;state.cadastroOk='';render()});
-    const login=$('#login'); if(login) login.onsubmit=e=>{e.preventDefault();const corpo=formObj(login);enviando(botaoDe(login),'Entrando…',async()=>{const j=await api('/login',{method:'POST',body:corpo});state.token=j.token;localStorage.setItem(tokenKey,j.token);await carregar()}).catch(x=>erro(login,x))};
-    const cadastro=$('#cadastro'); if(cadastro) cadastro.onsubmit=e=>{e.preventDefault();const corpo=formObj(cadastro);enviando(botaoDe(cadastro),'Enviando…',async()=>{const j=await api('/cadastro',{method:'POST',body:corpo});state.authMode='login';state.cadastroOk=j.mensagem;render()}).catch(x=>erro(cadastro,x))};
+    $$('[data-auth-mode]').forEach(b=>b.onclick=()=>{state.authNome=$('#auth-nome').value;state.authMode=b.dataset.authMode;state.cadastroOk='';render()});
+    const login=$('#login'); if(login) login.onsubmit=e=>{e.preventDefault();const corpo=formObj(login);enviando(botaoDe(login),'Entrando…',async()=>{const j=await api('/login',{method:'POST',body:corpo});state.token=j.token;localStorage.setItem(tokenKey,j.token);login.classList.add('rasgou');await new Promise(r=>setTimeout(r,320));await carregar()}).catch(x=>{login.classList.remove('rasgou');erro(login,x)})};
+    const cadastro=$('#cadastro'); if(cadastro) cadastro.onsubmit=e=>{e.preventDefault();const corpo=formObj(cadastro);enviando(botaoDe(cadastro),'Enviando…',async()=>{const j=await api('/cadastro',{method:'POST',body:corpo});state.authMode='login';state.authNome=corpo.nome;state.cadastroOk=j.mensagem;render()}).catch(x=>erro(cadastro,x))};
     const denovo=$('#tentar-de-novo'); if(denovo) denovo.onclick=()=>enviando(denovo,'Conectando…',carregar);
     const sair=$('#logout'); if(sair) sair.onclick=()=>{if(streamAbort)streamAbort.abort();fetch('/api/framyo/logout',{method:'POST',headers:{Authorization:`Bearer ${state.token}`}}).catch(()=>{});localStorage.removeItem(tokenKey);state={...state,token:null,usuario:null,detalhe:null,publica:null,semLink:''};history.replaceState({},'',raizTasky || '/');render()};
     const menu=$('#menu'); if(menu) menu.onclick=()=>{state.side=!state.side;render()};

@@ -31,6 +31,7 @@ Versionamento do Framety. O que está **no ar no Render** é a versão marcada
 - **Aviso de resgate e transferência.** O FramePlus 2.0.17 mostra na área de trabalho quando alguém resgata ou transfere uma task. O responsável (ou um administrador) pode passar a task a outra pessoa do mesmo time.
 - **Fila em ingressos.** Tasks esperando resgate usam a cor cheia do time solicitante; as que estão em produção usam papel claro com canhoto colorido. Código de barras, picote e prazo em destaque.
 - **Home reorganizada.** Abas Recebidas e Enviadas, resumo do dia em uma frase, busca e cards compactos para o que já está em produção. O menu lateral pode ser recolhido.
+- **Entrada.** O login virou um ingresso, sem frases nem exemplos; ao entrar, o canhoto se solta.
 - **Largura da página.** O conteúdo ocupa o espaço livre e se reorganiza ao recolher o menu.
 - **FramePlus sem Mac.** O servidor não recebe nem oferece mais o pacote de Mac.
 - **Cor do ingresso** é a do time que recebe a task.
