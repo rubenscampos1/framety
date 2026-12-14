@@ -238,6 +238,38 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
     res.json({ tarefa: publico(t, req.usuario, true) });
   }));
 
+  // Link copiado: quem tem o endereço lê a task sem login. Só aceita o código
+  // sorteado do link (nunca o ID interno) e devolve apenas o que aparece na tela.
+  function somenteLeitura(t) {
+    const nomeDe = (id) => (usuarioPorId(id) || { nome: 'Usuário removido' }).nome;
+    const criador = usuarioPorId(t.criador_id), time = timePorId(t.time_id), tipo = tipoPorId(t.tipo_id);
+    const origem = criador && timePorId(criador.equipe);
+    const enxuto = (x) => ({ id: x.id, nome: x.nome, cor: x.cor });
+    return {
+      times: [origem, time].filter(Boolean).map(enxuto),
+      tarefa: {
+        publica: true, id: t.slug, slug: t.slug, codigo: t.codigo, tipo: { nome: tipo ? tipo.nome : 'Tipo removido' }, time: time ? enxuto(time) : { nome: 'Time removido' },
+        urgencia: t.urgencia, prazo: t.prazo || null, quantidade: t.quantidade || null, cliente: t.cliente || '', comentario: t.comentario || '',
+        assets_url: t.assets_url || '', final_url: t.final_url || '', status: t.status, criado_em: t.criado_em,
+        resgatado_em: t.resgatado_em || null, concluido_em: t.concluido_em || null,
+        criador: { nome: nomeDe(t.criador_id), equipe: criador ? criador.equipe : null },
+        responsavel: t.responsavel_id ? { nome: nomeDe(t.responsavel_id) } : null,
+        drive_url: t.drive_id ? `https://drive.google.com/drive/folders/${t.drive_id}` : null,
+        arquivos: (t.arquivos || []).map((a) => ({ nome: a.nome, tipo: a.tipo, url: a.url, capa: linkMidia(t.id, a.id, 'capa'), arquivo: linkMidia(t.id, a.id, 'arquivo') })),
+        mensagens: (t.mensagens || []).map((m) => ({ mensagem: m.mensagem, em: m.em, autor: { nome: nomeDe(m.autor_id) } })),
+        historico: (t.historico || []).map((h) => ({ acao: h.acao, detalhe: h.detalhe, em: h.em, por: h.por_id ? { nome: nomeDe(h.por_id) } : null })),
+        permissoes: {},
+      },
+    };
+  }
+  r.get('/tasky/publico/:slug', envolve(async (req, res) => {
+    const t = T().tarefas.find((x) => !x.excluido_em && x.slug && x.slug === req.params.slug);
+    if (!t) throw falha(404, 'Essa task não existe mais ou o link está incompleto.');
+    await conferirArquivos(t, false);
+    res.set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
+    res.json(somenteLeitura(t));
+  }));
+
   r.post('/tasky/tarefas', autenticar, envolve(async (req, res) => {
     const b = req.body || {};
     const tipo = tipoPorId(texto(b.tipo_id, 80));

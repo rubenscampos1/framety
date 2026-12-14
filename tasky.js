@@ -77,14 +77,23 @@
     if (/^https?:\/\//i.test(valor)) return `<a class="link-row" href="${esc(valor)}" target="_blank"><span>Assets · ${esc(valor)}</span><b>↗</b></a>`;
     return `<div class="link-row"><span>Assets · ${esc(valor)}</span><button class="btn ghost small" data-copy-assets="${esc(valor)}">Copiar caminho</button></div>`;
   }
+  const slugDoLink = () => { const m = location.pathname.match(/^\/(?:tasky\/)?t\/([^/]+)/); return m && m[1]; };
+  // Sem login, o link de uma task abre em leitura; sem link, vai para a entrada.
+  async function abrirPublica() {
+    const slug = slugDoLink(); if (!slug) return render();
+    try { const j = await api(`/publico/${encodeURIComponent(slug)}`); state.publica = j.tarefa; state.times = j.times; state.semLink = ''; }
+    catch (e) { state.publica = null; state.semLink = e.message; }
+    render();
+  }
   async function carregar() {
-    if (!state.token) return render();
+    if (!state.token) return abrirPublica();
     state.semConexao = '';
     try {
-      const j = await api('/inicio'); Object.assign(state, j); state.usuario = j.usuario;
+      const j = await api('/inicio'); Object.assign(state, j); state.usuario = j.usuario; state.publica = null;
     } catch (e) {
       // Só a sessão vencida (401, tratada em api) desloga. Queda de rede não.
-      if (state.token) state.semConexao = e.message;
+      if (!state.token) return abrirPublica();
+      state.semConexao = e.message;
       return render();
     }
     const match = location.pathname.match(/^\/(?:tasky\/)?t\/([^/]+)/);
@@ -135,7 +144,7 @@
     return `<div class="auth"><div class="ambient ambient-a"></div><div class="ambient ambient-b"></div><section class="auth-card"><div class="brand"><span class="brand-mark">T</span>Tasky <em>by Framety</em></div>
       <h1>O trabalho<br>encontra o time.</h1><p class="auth-copy">Pedidos do dia a dia, formalizados, acompanhados e resolvidos sem se perder em conversas.</p>
       <div class="auth-tabs"><button class="${cadastro?'':'on'}" data-auth-mode="login">Entrar</button><button class="${cadastro?'on':''}" data-auth-mode="cadastro">Criar conta</button></div>
-      ${state.cadastroOk?`<div class="success">${esc(state.cadastroOk)}</div>`:''}
+      ${state.semLink?`<div class="error">${esc(state.semLink)}</div>`:''}${state.cadastroOk?`<div class="success">${esc(state.cadastroOk)}</div>`:''}
       ${cadastro?`<form id="cadastro"><div class="field"><label>Seu nome</label><input name="nome" autocomplete="name" required maxlength="80" placeholder="Ex.: Ana Souza"></div><div class="field"><label>Crie uma senha</label><input name="senha" type="password" autocomplete="new-password" required minlength="4" placeholder="Mínimo de 4 caracteres"></div><button class="btn" style="width:100%">Solicitar cadastro</button><small class="auth-help">Um administrador escolherá seu time e aprovará o acesso.</small></form>`:`<form id="login"><div class="field"><label>Nome</label><input name="nome" autocomplete="username" required placeholder="Ex.: Rubens Campos"></div><div class="field"><label>Senha</label><input name="senha" type="password" autocomplete="current-password" required></div><button class="btn" style="width:100%">Entrar no Tasky</button></form>`}
     </section><aside class="auth-visual"><div class="auth-demo"><div class="demo-top"><span class="demo-live"><i></i> fluxo ativo</span><span>${new Date().toLocaleDateString('pt-BR')}</span></div><div class="demo-title"><span>Agora na equipe</span><strong>Trabalho em movimento.</strong></div><div class="demo-card card-one"><i class="demo-priority red"></i><div><small>TASK-0031 · URGENTE</small><b>Correção em vídeo imersivo</b><span>Ultratour · resgatada por Lucas</span></div><em>1h 24m</em></div><div class="demo-card card-two"><i class="demo-priority blue"></i><div><small>TASK-0032 · NORMAL</small><b>Animação de imagens com IA</b><span>Framety · aguardando resgate</span></div><em>08:42</em></div><div class="demo-card card-three"><i class="demo-priority cyan"></i><div><small>TASK-0030 · CONCLUÍDA</small><b>Nova versão de vídeo imersivo</b><span>Programação · entregue</span></div><em>✓</em></div><div class="auth-quote"><span class="eyebrow">FRAMETY WORKFLOW</span><strong>Uma fila clara.<br>Um dono. Um prazo.</strong><p>A task chega para o time inteiro. Quem estiver disponível resgata e assume a entrega.</p></div></div></aside></div>`;
   }
@@ -270,27 +279,27 @@
     return ({ criada: 'criou a task', editada: 'editou os dados', resgatada: 'resgatou a task', devolvida: 'devolveu a task à fila', transferida: `transferiu a task ${(h.detalhe || '').replace(/^Para/, 'para')}`, duplicada: 'criou a task a partir de outra', excluida: 'excluiu a task' })[h.acao] || h.acao;
   }
   function drawer(t) {
-    const eu = state.usuario.id, solicitante = timeInfo(t.criador.equipe), prazo = prazoInfo(t), msgs = t.mensagens || [], hist = t.historico || [];
+    const eu = state.usuario ? state.usuario.id : null, solicitante = timeInfo(t.criador.equipe), prazo = prazoInfo(t), msgs = t.mensagens || [], hist = t.historico || [];
     // Cada task abre no Pedido; a guia escolhida só vale enquanto ela está aberta.
     if (state.guiaDe !== t.id) { state.guiaDe = t.id; state.guia = 'pedido'; }
     const guias = [['pedido', 'Pedido'], ['arquivos', 'Arquivos', t.arquivos.length], ['chat', 'Chat', msgs.length], ['historico', 'Histórico']];
     const painel = (id, html) => `<section class="tv-painel p-${id}" id="painel-${id}" role="tabpanel" aria-labelledby="guia-${id}" ${state.guia===id?'':'hidden'}>${html}</section>`;
     return `<div class="drawer-wrap" id="drawer"><aside class="tv" data-task="${t.id}" role="dialog" aria-label="${esc(t.codigo)}" style="--team:${esc(solicitante.cor)};--tinta:${tintaPara(solicitante.cor)}">
-      <header class="tv-topo"><div class="tv-codigo">${barras(t.codigo,'right')}<span>${esc(t.codigo)}</span></div><button class="tv-fechar" data-close-detail aria-label="Fechar">×</button>
+      <header class="tv-topo"><div class="tv-codigo">${barras(t.codigo,'right')}<span>${esc(t.codigo)}</span></div>${state.usuario?'<button class="tv-fechar" data-close-detail aria-label="Fechar">×</button>':''}
         <h2>${esc(t.tipo.nome)}</h2><div class="tv-sub"><span class="tk-cliente">${esc(t.cliente||'Sem cliente')}</span>${t.quantidade?`<span class="tk-selo">${t.quantidade} ${t.quantidade===1?'imagem':'imagens'}</span>`:''}${['alta','urgente'].includes(t.urgencia)?`<span class="tk-selo cheio">${t.urgencia}</span>`:''}</div></header>
       <div class="tv-corpo">
         <div class="tv-dados"><div><small>De</small><b>${esc(t.criador.nome)}</b><small>${esc(solicitante.nome)}</small></div><div><small>Para</small><b>${t.responsavel?esc(t.responsavel.nome):'Ninguém ainda'}</b><small>${esc(t.time.nome)}</small></div><div class="tk-prazo ${prazo.classe}"><small>Prazo</small><b>${prazoCurto(t)}</b></div><div><small>Até o resgate</small><b>${tempo(t)}</b><small>${total(t)} no total</small></div></div>
         <div class="tv-guias" role="tablist">${guias.map(([id,nome,n])=>`<button type="button" role="tab" id="guia-${id}" data-guia="${id}" aria-controls="painel-${id}" aria-selected="${state.guia===id}">${nome}${n?`<i>${n}</i>`:''}</button>`).join('')}</div>
         <div class="tv-paineis">
         ${painel('pedido',`<div class="note">${t.comentario?esc(t.comentario):'<span class="vazio">Pedido sem briefing.</span>'}</div><div class="links">${assetsRow(t.assets_url)}<div class="link-row drive-link"><a href="${esc(t.drive_url||'#')}" target="_blank"><span>Pasta final no Google Drive</span><b>↗</b></a><button class="btn small" data-copy-drive="${esc(t.drive_url||'')}" ${t.drive_url?'':'disabled'}>Copiar link</button></div></div>`)}
-        ${painel('arquivos',`${t.permissoes.conversar?`<div class="tv-envio"><input id="final-url" data-draft="final-${t.id}" aria-label="Link final" value="${esc(t.final_url||'')}" placeholder="Cole aqui o link final"><button class="btn small" data-save-final="${t.id}">Salvar</button></div>`:''}${/^https?:\/\//i.test(t.final_url)?`<a class="link-row" href="${esc(t.final_url)}" target="_blank"><span>Entrega final · ${esc(t.final_url)}</span><b>↗</b></a>`:''}${t.drive_erro?`<div class="error">${esc(t.drive_erro)}</div>`:''}<div class="tv-barra"><span>${t.arquivos.length?'Arquivos na pasta do Drive':'Nenhum arquivo na pasta do Drive ainda.'}</span><button class="btn small" data-refresh-files="${t.id}">Atualizar</button></div><div class="media-grid">${t.arquivos.map(media).join('')}</div>`)}
+        ${painel('arquivos',`${t.permissoes.conversar?`<div class="tv-envio"><input id="final-url" data-draft="final-${t.id}" aria-label="Link final" value="${esc(t.final_url||'')}" placeholder="Cole aqui o link final"><button class="btn small" data-save-final="${t.id}">Salvar</button></div>`:''}${/^https?:\/\//i.test(t.final_url)?`<a class="link-row" href="${esc(t.final_url)}" target="_blank"><span>Entrega final · ${esc(t.final_url)}</span><b>↗</b></a>`:''}${t.drive_erro?`<div class="error">${esc(t.drive_erro)}</div>`:''}<div class="tv-barra"><span>${t.arquivos.length?'Arquivos na pasta do Drive':'Nenhum arquivo na pasta do Drive ainda.'}</span>${t.publica?'':`<button class="btn small" data-refresh-files="${t.id}">Atualizar</button>`}</div><div class="media-grid">${t.arquivos.map(media).join('')}</div>`)}
         ${painel('chat',`<div class="chat">${msgs.length?msgs.map(m=>`<div class="message ${m.autor.id===eu?'mine':''}"><strong>${esc(m.autor.nome)}</strong><time>${fmt(m.em)}</time><p>${esc(m.mensagem)}</p></div>`).join(''):`<p class="vazio">${t.responsavel?'Nenhuma mensagem ainda.':'O chat abre quando alguém resgatar a task.'}</p>`}</div>${t.permissoes.conversar?`<form class="tv-envio" id="chat-form" data-id="${t.id}"><input name="mensagem" data-draft="chat-${t.id}" maxlength="4000" placeholder="Escreva sobre esta task" autocomplete="off" aria-label="Mensagem"><button class="btn small">Enviar</button></form>`:''}`)}
         ${painel('historico',`<ol class="timeline">${[...hist].reverse().map(h=>`<li><time>${fmt(h.em)}</time><span><b>${esc(h.por?h.por.nome:'Sistema')}</b> ${esc(acaoNome(h))}</span></li>`).join('')}</ol>`)}
         </div>
       </div>
       <footer class="tv-canhoto">
-        ${t.permissoes.conversar?`<div class="tv-controles"><div class="field"><label for="status-task">Situação</label><select id="status-task" data-id="${t.id}">${['aberta','em_andamento','aguardando','concluida','cancelada'].filter(x=>t.responsavel||x===t.status||['aberta','cancelada'].includes(x)).map(x=>`<option value="${x}" ${t.status===x?'selected':''}>${x==='aberta'&&t.responsavel?'Aberta (devolver à fila)':statusNome(x)}</option>`).join('')}</select></div>${t.transferir_para&&t.transferir_para.length?`<div class="field"><label for="transferir-para">Transferir para</label><div class="tv-envio"><select id="transferir-para" data-draft="transf-${t.id}"><option value="">Alguém da ${esc(t.time.nome)}</option>${t.transferir_para.map(p=>`<option value="${p.id}">${esc(p.nome)}</option>`).join('')}</select><button class="btn small" data-transferir="${t.id}">Transferir</button></div></div>`:''}</div>`:`<div class="tv-situacao"><small>Situação</small><b>${statusNome(t.status)}</b></div>`}
-        <div class="tv-linha">${t.permissoes.resgatar?`<button class="btn principal" data-claim="${t.id}">Resgatar para mim</button>`:''}${t.responsavel&&t.permissoes.conversar&&!encerrada(t)?`<button class="btn principal" data-concluir="${t.id}">Concluir task</button>`:''}<button class="btn leve" data-share="${t.id}">Copiar link</button>${t.permissoes.editar?`<button class="btn leve" data-edit-task="${t.id}">Editar</button>`:''}${t.permissoes.excluir?`<button class="btn leve" data-delete="${t.id}">Excluir</button>`:''}</div>
+        ${t.permissoes.conversar?`<div class="tv-controles"><div class="field"><label for="status-task">Situação</label><select id="status-task" data-id="${t.id}">${['aberta','em_andamento','aguardando','concluida','cancelada'].filter(x=>t.responsavel||x===t.status||['aberta','cancelada'].includes(x)).map(x=>`<option value="${x}" ${t.status===x?'selected':''}>${x==='aberta'&&t.responsavel?'Aberta (devolver à fila)':statusNome(x)}</option>`).join('')}</select></div>${t.transferir_para&&t.transferir_para.length?`<div class="field"><label for="transferir-para">Transferir para</label><div class="tv-envio"><select id="transferir-para" data-draft="transf-${t.id}"><option value="">Alguém da ${esc(t.time.nome)}</option>${t.transferir_para.map(p=>`<option value="${p.id}">${esc(p.nome)}</option>`).join('')}</select><button class="btn small" data-transferir="${t.id}">Transferir</button></div></div>`:''}</div>`:`<div class="tv-situacao"><small>Situação</small><b>${statusNome(t.status)}</b>${t.publica?`<small>${state.usuario?'Somente leitura: esta task é de outro time.':'Somente leitura. Entre no Tasky para comentar ou editar.'}</small>`:''}</div>`}
+        <div class="tv-linha">${t.permissoes.resgatar?`<button class="btn principal" data-claim="${t.id}">Resgatar para mim</button>`:''}${t.responsavel&&t.permissoes.conversar&&!encerrada(t)?`<button class="btn principal" data-concluir="${t.id}">Concluir task</button>`:''}${state.usuario?'':'<button class="btn principal" id="entrar">Entrar no Tasky</button>'}<button class="btn leve" data-share="${t.id}">Copiar link</button>${t.permissoes.editar?`<button class="btn leve" data-edit-task="${t.id}">Editar</button>`:''}${t.permissoes.excluir?`<button class="btn leve" data-delete="${t.id}">Excluir</button>`:''}</div>
       </footer></aside></div>`;
   }
 
@@ -303,7 +312,7 @@
     const alvo = app.contains(foco) ? (foco.dataset.draft ? `[data-draft="${foco.dataset.draft}"]` : foco.id ? `#${foco.id}` : '') : '';
     let ini = null, fim = null; try { ini = foco.selectionStart; fim = foco.selectionEnd; } catch (_) {}
     const antes = $('.tv', app), QUADROS = ['.tv', '.chat', '.note', '.media-grid', '.timeline'], rolagem = QUADROS.map((q) => { const x = antes && (q === '.tv' ? antes : $(q, antes)); return x ? { y: x.scrollTop, fim: x.scrollHeight - x.clientHeight - x.scrollTop < 8 } : null; }), ficha = antes ? antes.dataset.task : '';
-    app.innerHTML = state.token && state.usuario ? appView() : state.token && state.semConexao ? semConexaoView() : authView();
+    app.innerHTML = state.token && state.usuario ? appView() : state.token && state.semConexao ? semConexaoView() : state.publica ? drawer(state.publica) : authView();
     $$('[data-draft]', app).forEach((x) => { if (rascunhos.has(x.dataset.draft)) x.value = rascunhos.get(x.dataset.draft); if (x.tagName === 'SELECT' && x.selectedIndex < 0) x.selectedIndex = 0; });
     const depois = $('.tv', app); const mesma = depois && depois.dataset.task === ficha;
     // Cada quadro volta para onde estava; o chat acompanha a última mensagem.
@@ -316,12 +325,16 @@
   function formObj(f) { return Object.fromEntries(new FormData(f).entries()); }
   async function abrir(id, push = true) {
     try { const j = await api(`/tarefas/${id}`); state.detalhe = j.tarefa; if (push) history.pushState({},'',`${raizTasky}/t/${j.tarefa.slug}`); render(); }
-    catch (e) { if (!state.token) return; if (!push) history.replaceState({},'',raizTasky || '/'); toast(e.status === 404 ? 'Essa task não existe mais ou é de outro time.' : e.message); }
+    catch (e) {
+      if (!state.token) return;
+      // Logado, mas a task é de outro time: o link ainda vale para leitura.
+      if (e.status === 404 && !push) try { const j = await api(`/publico/${encodeURIComponent(id)}`); state.times = [...state.times, ...j.times.filter((x) => !state.times.some((y) => y.id === x.id))]; state.detalhe = j.tarefa; return render(); } catch (_) {}
+      if (!push) history.replaceState({},'',raizTasky || '/'); toast(e.status === 404 ? 'Essa task não existe mais ou é de outro time.' : e.message); }
   }
   async function recarregar(manterDetalhe) {
     const id = manterDetalhe && state.detalhe && state.detalhe.id; const j = await api('/inicio'); Object.assign(state, j);
     if (id) {
-      try { const d = await api(`/tarefas/${id}`); if (state.detalhe && state.detalhe.id === id) state.detalhe = d.tarefa; }
+      try { const d = await api(state.detalhe.publica ? `/publico/${id}` : `/tarefas/${id}`); if (state.detalhe && state.detalhe.id === id) state.detalhe = d.tarefa; }
       catch (e) { if (e.status !== 404) throw e; state.detalhe = null; history.replaceState({},'',raizTasky || '/'); toast('Essa task foi excluída ou saiu do seu time.'); }
     }
     render();
@@ -360,7 +373,7 @@
     const login=$('#login'); if(login) login.onsubmit=e=>{e.preventDefault();const corpo=formObj(login);enviando(botaoDe(login),'Entrando…',async()=>{const j=await api('/login',{method:'POST',body:corpo});state.token=j.token;localStorage.setItem(tokenKey,j.token);await carregar()}).catch(x=>erro(login,x))};
     const cadastro=$('#cadastro'); if(cadastro) cadastro.onsubmit=e=>{e.preventDefault();const corpo=formObj(cadastro);enviando(botaoDe(cadastro),'Enviando…',async()=>{const j=await api('/cadastro',{method:'POST',body:corpo});state.authMode='login';state.cadastroOk=j.mensagem;render()}).catch(x=>erro(cadastro,x))};
     const denovo=$('#tentar-de-novo'); if(denovo) denovo.onclick=()=>enviando(denovo,'Conectando…',carregar);
-    const sair=$('#logout'); if(sair) sair.onclick=()=>{if(streamAbort)streamAbort.abort();fetch('/api/framyo/logout',{method:'POST',headers:{Authorization:`Bearer ${state.token}`}}).catch(()=>{});localStorage.removeItem(tokenKey);state={...state,token:null,usuario:null,detalhe:null};history.replaceState({},'',raizTasky || '/');render()};
+    const sair=$('#logout'); if(sair) sair.onclick=()=>{if(streamAbort)streamAbort.abort();fetch('/api/framyo/logout',{method:'POST',headers:{Authorization:`Bearer ${state.token}`}}).catch(()=>{});localStorage.removeItem(tokenKey);state={...state,token:null,usuario:null,detalhe:null,publica:null,semLink:''};history.replaceState({},'',raizTasky || '/');render()};
     const menu=$('#menu'); if(menu) menu.onclick=()=>{state.side=!state.side;render()};
     const veu=$('#side-veil'); if(veu) veu.onclick=()=>{state.side=false;render()};
     $$('[data-nav]').forEach(b=>b.onclick=async()=>{state.aba=b.dataset.nav;state.side=false;state.filtro='todas';state.busca='';if(state.aba==='config')await carregarAdmin();else render()});
@@ -370,6 +383,7 @@
     $$('[data-open]').forEach(x=>{x.onclick=()=>abrir(x.dataset.open);if(x.tagName!=='BUTTON')x.onkeydown=e=>{if(e.key==='Enter'&&e.target===x)abrir(x.dataset.open)}});
     // O endereço leva a sessão de volta: dentro do FramePlus ela pode não sobreviver ao recarregamento.
     const rec=$('#recarregar'); if(rec) rec.onclick=()=>{rec.disabled=true;rec.classList.add('girando');history.replaceState({},'',`${location.pathname}#frameplus_token=${encodeURIComponent(state.token)}`);location.reload()};
+    const entrar=$('#entrar'); if(entrar) entrar.onclick=()=>{state.publica=null;render();$('#login input')?.focus()};
     const nova=$('#new-task'); if(nova) nova.onclick=()=>abrirModal();
     $$('[data-close]').forEach(x=>x.onclick=()=>x.closest('.modal-wrap')?.remove());
     // Troca de guia sem refazer a tela: nada do que foi digitado se perde.
@@ -388,7 +402,7 @@
         await recarregar(true);
       }).catch(x=>{if(tf.isConnected){erro(tf,x);$('.tv-corpo',tf).scrollTop=0}else toast(x.message)});
     };
-    $$('[data-share]').forEach(b=>b.onclick=async()=>{try{const t=state.detalhe;await copiarTexto(shareUrl(t));toast('Link copiado')}catch(x){toast(x.message)}});
+    $$('[data-share]').forEach(b=>b.onclick=async()=>{try{const t=state.detalhe||state.publica;await copiarTexto(shareUrl(t));toast('Link copiado')}catch(x){toast(x.message)}});
     $$('[data-copy-assets]').forEach(b=>b.onclick=async()=>{try{await copiarTexto(b.dataset.copyAssets);toast('Caminho dos assets copiado')}catch(x){toast(x.message)}});
     $$('[data-copy-drive]').forEach(b=>b.onclick=async()=>{try{await copiarTexto(b.dataset.copyDrive);toast('Link do Drive copiado')}catch(x){toast(x.message)}});
     $$('[data-claim]').forEach(b=>b.onclick=e=>{e.stopPropagation();resgatar(b)});
@@ -411,7 +425,7 @@
     $$('[data-toggle-type]').forEach(b=>b.onclick=async()=>{try{await api(`/admin/tipos/${b.dataset.toggleType}`,{method:'PUT',body:{ativo:b.dataset.active!=='true'}});await carregarAdmin()}catch(x){toast(x.message)}});
   }
   window.addEventListener('keydown',(e)=>{if(e.key!=='Escape')return;const modal=$('#modal');if(modal){if(!$('[data-enviando]',modal))modal.remove();return}fecharFicha()});
-  window.addEventListener('popstate',()=>{const m=location.pathname.match(/^\/(?:tasky\/)?t\/([^/]+)/);if(m&&state.token)abrir(m[1],false);else{state.detalhe=null;render()}});
+  window.addEventListener('popstate',()=>{const m=location.pathname.match(/^\/(?:tasky\/)?t\/([^/]+)/);if(m&&state.token)abrir(m[1],false);else if(m)abrirPublica();else{state.detalhe=null;render()}});
   setInterval(()=>{if(!state.usuario)return;$$('[data-clock]').forEach(el=>{const t=state.tarefas.find(x=>x.id===el.dataset.clock);if(t)el.childNodes[0].nodeValue=tempo(t)})},60000);
   carregar();
 })();

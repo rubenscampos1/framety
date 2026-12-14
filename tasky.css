@@ -898,3 +898,4 @@ body,.main{background:#07090c}
 .personal-grid.duas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:none;gap:14px;max-width:1320px;align-items:start}
 .personal-grid.duas>*{grid-area:auto;min-height:0}
 @media(max-width:760px){.personal-grid.duas{grid-template-columns:minmax(0,1fr)}}
+.tv-situacao b+small{display:block;margin-top:3px;font-size:13px}
