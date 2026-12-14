@@ -115,6 +115,18 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
     return `${t.codigo} - ${cliente} - ${tipo}`;
   }
 
+  // Todo link do Drive que o Tasky mostra abre sem pedir acesso: a pasta da task
+  // fica como "qualquer pessoa com o link pode ver" e os arquivos herdam isso.
+  async function abrirPasta(t) {
+    if (!t.drive_id || t.drive_aberta === t.drive_id) return false;
+    try {
+      await google.api('POST', `/files/${encodeURIComponent(t.drive_id)}/permissions?supportsAllDrives=true&fields=id`, { type: 'anyone', role: 'reader', allowFileDiscovery: false });
+      t.drive_aberta = t.drive_id;
+      delete t.acesso_erro;
+      return true;
+    } catch (e) { t.acesso_erro = `A pasta do Drive ainda pede acesso a quem recebe o link. ${e.message}`; return false; }
+  }
+
   async function garantirPasta(t) {
     if (!google.conectado()) { t.drive_erro = 'A conta Google ainda não foi conectada no FramePlus.'; return; }
     try {
@@ -128,12 +140,14 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
       }
       t.drive_pai = pai;
       delete t.drive_erro;
+      await abrirPasta(t);
     } catch (e) { t.drive_erro = e.message; }
   }
 
   async function conferirArquivos(t, forcar) {
     if (!t.drive_id || !google.conectado()) return;
     if (!forcar && t.arquivos_em && Date.now() - Date.parse(t.arquivos_em) < 120000) return;
+    if (await abrirPasta(t)) await loja.salvar();      // tasks criadas antes desta regra
     try {
       const q = `'${t.drive_id}' in parents and trashed = false`;
       const qs = new URLSearchParams({ q, supportsAllDrives: 'true', includeItemsFromAllDrives: 'true', pageSize: '100',
@@ -164,7 +178,7 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
       assets_url: t.assets_url || '', final_url: t.final_url || '', status: t.status, criado_em: t.criado_em, atualizado_em: t.atualizado_em,
       resgatado_em: t.resgatado_em || null, concluido_em: t.concluido_em || null, criador: membro(usuarioPorId(t.criador_id) || { id: t.criador_id, nome: 'Usuário removido' }),
       responsavel: t.responsavel_id ? membro(usuarioPorId(t.responsavel_id) || { id: t.responsavel_id, nome: 'Usuário removido' }) : null,
-      drive_url: t.drive_id ? `https://drive.google.com/drive/folders/${t.drive_id}` : null, drive_erro: t.drive_erro || null,
+      drive_url: t.drive_id ? `https://drive.google.com/drive/folders/${t.drive_id}` : null, drive_erro: t.drive_erro || t.acesso_erro || null,
       arquivos, arquivos_em: t.arquivos_em || null, mensagens_n: (t.mensagens || []).length,
       permissoes: { editar: podeEditar(u, t), excluir: podeEditar(u, t), resgatar: !!u.equipe && u.equipe === t.time_id && !t.responsavel_id && t.status === 'aberta', conversar: podeConversar(u, t), admin: !!u.admin },
       ...(completo ? { transferir_para: podeTransferir(u, t) ? candidatos(t).map((x) => ({ id: x.id, nome: x.nome })) : null, mensagens: (t.mensagens || []).map((m) => ({ ...m, autor: membro(usuarioPorId(m.autor_id) || { id: m.autor_id, nome: 'Usuário removido' }) })),

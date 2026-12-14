@@ -300,10 +300,12 @@
       <footer class="tv-canhoto"><div class="tv-linha"><button type="button" class="btn leve" data-close>Cancelar</button><button class="btn principal">${editando?'Salvar alterações':'Criar task e pasta'}</button></div></footer>
     </form></div>`;
   }
+  // Capa limpa e nome embaixo; o vídeo só carrega quando alguém dá play.
   function media(a) {
-    if (/^video\//.test(a.tipo)) return `<div class="media"><video src="${esc(a.arquivo)}" poster="${esc(a.capa)}" controls preload="metadata"></video><span class="media-name">${esc(a.nome)}</span></div>`;
-    if (/^image\//.test(a.tipo)) return `<a class="media" href="${esc(a.url)}" target="_blank"><img src="${esc(a.capa)}" loading="lazy"><span class="media-name">${esc(a.nome)}</span></a>`;
-    return `<a class="media" href="${esc(a.url)}" target="_blank"><div class="media-file">↗<br>${esc(a.nome)}</div></a>`;
+    const video = /^video\//.test(a.tipo), imagem = /^image\//.test(a.tipo), drive = `href="${esc(a.url)}" target="_blank" rel="noopener"`;
+    const capa = video ? `<video src="${esc(a.arquivo)}" poster="${esc(a.capa)}" preload="none" playsinline></video><button type="button" class="media-play" aria-label="Assistir ${esc(a.nome)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>`
+      : `<a ${drive} aria-label="Abrir ${esc(a.nome)} no Drive">${imagem ? `<img src="${esc(a.capa)}" loading="lazy" alt="">` : '<span class="media-file">↗</span>'}</a>`;
+    return `<div class="media"><div class="media-quadro">${capa}</div><a class="media-name" ${drive} title="${esc(a.nome)}">${esc(a.nome)}</a></div>`;
   }
   function acaoNome(h) {
     const st = /^Status: (\w+)$/.exec(h.detalhe || '');
@@ -449,6 +451,7 @@
     $$('[data-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Excluir esta task? A pasta e os arquivos no Drive serão preservados.'))return;try{await api(`/tarefas/${b.dataset.delete}`,{method:'DELETE'});state.detalhe=null;history.pushState({},'',raizTasky || '/');await recarregar(false);toast('Task excluída')}catch(x){toast(x.message)}});
     const situacao=$('#status-task'); if(situacao) situacao.onchange=async e=>{try{await api(`/tarefas/${e.target.dataset.id}`,{method:'PUT',body:{status:e.target.value}});await recarregar(true);toast('Situação atualizada')}catch(x){toast(x.message);render()}};
     $$('[data-save-final]').forEach(b=>b.onclick=()=>enviando(b,'Salvando…',async()=>{await api(`/tarefas/${b.dataset.saveFinal}`,{method:'PUT',body:{final_url:$('#final-url').value}});await recarregar(true);toast('Link final salvo')}).catch(x=>toast(x.message)));
+    $$('.media-play').forEach(b=>b.onclick=()=>{const v=b.previousElementSibling;b.remove();v.controls=true;v.focus();v.play().catch(()=>{})});
     $$('[data-refresh-files]').forEach(b=>b.onclick=()=>enviando(b,'Buscando…',async()=>{const j=await api(`/tarefas/${b.dataset.refreshFiles}/arquivos`,{method:'POST'});state.detalhe=j.tarefa;render();toast('Arquivos atualizados')}).catch(x=>toast(x.message)));
     const chat=$('#chat-form');if(chat)chat.onsubmit=e=>{e.preventDefault();const o=formObj(chat),id=chat.dataset.id;if(!o.mensagem.trim())return;enviando(botaoDe(chat),'Enviando…',async()=>{await api(`/tarefas/${id}/mensagens`,{method:'POST',body:o});const campo=$('#chat-form input[name="mensagem"]');if(campo&&campo.value===o.mensagem)campo.value='';await recarregar(true)}).catch(x=>toast(x.message))};
     $$('[data-user-team]').forEach(s=>s.onchange=async()=>{try{await api(`/admin/usuarios/${s.dataset.userTeam}`,{method:'PUT',body:{equipe:s.value}});toast('Time atualizado');state.admin=await api('/admin')}catch(x){toast(x.message)}});
