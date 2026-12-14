@@ -666,3 +666,59 @@ body,.main{background:#07090c}
 .transfer{display:flex;gap:10px}
 .transfer select{flex:1;min-width:0}
 .transfer-vazio{margin:4px 0 0;color:var(--ink-2);font-size:13.5px}
+
+/* Task aberta: tela cheia na web; janela contida dentro do FramePlus. */
+.drawer-wrap{padding:20px}
+.drawer.ticket{width:min(1080px,100%);height:auto;max-height:100%;background:color-mix(in srgb,var(--team) 4%,#e3e2dd)}
+.na-web .drawer-wrap{padding:0}
+.na-web .drawer.ticket{width:100%;height:100%;max-height:none;border:0;border-radius:0;box-shadow:none}
+.ticket .drawer-head{padding:16px 28px;background:color-mix(in srgb,var(--team) 4%,#e3e2dd)}
+.ticket .drawer-head h2{margin:3px 0 0;font-size:21px;line-height:1.25;letter-spacing:-.02em}
+.ticket .drawer-head p{margin:2px 0 0;font-size:14px}
+.ticket .drawer-body{padding:0 28px 32px}
+.ticket-actions{position:relative;margin:0 -28px;padding:10px 28px;border-top:0}
+.ficha{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(290px,1fr);gap:0 32px;align-items:start}
+.na-web .drawer-head,.na-web .ticket-actions,.na-web .ficha{padding-inline:max(28px,calc((100% - 1240px)/2))}
+.na-web .ficha{padding-inline:max(0px,calc((100% - 1240px)/2))}
+.ficha-lado{align-self:stretch;padding-left:32px;border-left:1px solid rgba(37,42,47,.16)}
+.ticket .section{margin-top:18px;padding-top:0;border-top:0}
+.ticket .section .field{margin:0}
+.ticket .section-title{margin-bottom:8px}
+.ticket .section-title h3{margin:0;font-size:14.5px}
+.ticket .ticket-route{margin:18px 0 10px;padding:11px 16px}
+.ticket-route strong{font-size:15px}
+.ticket .detail-stat{padding:9px 13px}
+.ticket .detail-stat strong{font-size:14px}
+.ticket .note{padding:12px 14px;font-size:14px;line-height:1.55}
+.ticket .link-row{min-height:0;padding:8px 10px 8px 13px;font-size:14px}
+.ticket .field input,.ticket .field select{padding:9px 11px;font-size:14px}
+.ticket .media-grid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+.ticket .empty{padding:22px!important;font-size:13.5px}
+.ticket .empty strong{font-size:14.5px}
+.ticket .chat{max-height:340px;overflow:auto}
+.ticket .message{padding:9px 12px;font-size:14px}
+.ticket .message p{margin:3px 0 0}
+.ticket .chat-send{margin-top:10px}
+.ticket .chat-send input{min-width:0;padding:9px 11px;font-size:14px}
+.ficha-lado .timeline li{grid-template-columns:1fr;gap:0;font-size:13.5px}
+.ficha-lado .timeline time{font-size:12px}
+@media(max-width:860px){
+  .ficha{grid-template-columns:minmax(0,1fr)}
+  .ficha-lado{padding-left:0;border-left:0}
+}
+@media(max-width:760px){
+  .drawer-wrap{padding:0}
+  .drawer.ticket{height:100%;border:0}
+  .ticket .drawer-head{padding:14px 16px}
+  .ticket .drawer-body{padding:0 16px 28px}
+  .ticket-actions{margin:0 -16px;padding:10px 16px}
+  .na-web .ticket-actions,.na-web .drawer-head{padding-inline:16px}
+  .ticket .field input,.ticket .field select,.ticket .link-row input,.ticket .chat-send input{font-size:16px}
+}
+.ficha>*,.ticket .links,.ticket .link-row,.ticket .link-row>*{min-width:0}
+.ticket .links{grid-template-columns:minmax(0,1fr)}
+.ticket .link-row .btn{flex:0 0 auto}
+@media(max-width:760px){
+  .ticket .ticket-route{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)!important}
+  .ticket .ticket-route>*{grid-column:auto!important}
+}
