@@ -30,6 +30,7 @@ Versionamento do Framety. O que está **no ar no Render** é a versão marcada
 
 - **Aviso de resgate e transferência.** O FramePlus 2.0.17 mostra na área de trabalho quando alguém resgata ou transfere uma task. O responsável (ou um administrador) pode passar a task a outra pessoa do mesmo time.
 - **Fila em ingressos.** Tasks esperando resgate usam a cor cheia do time solicitante; as que estão em produção usam papel claro com canhoto colorido. Código de barras, picote e prazo em destaque.
+- **Canhoto que se destaca.** Começa a rasgar com o mouse em cima e se solta quando o resgate é confirmado; o ingresso desliza para Em produção.
 - **Botão de recarregar** no Tasky dentro do FramePlus.
 - **Task aberta e cadastro em ingresso vertical.** Centralizados e sem rolagem da janela, com guias Pedido, Arquivos, Chat e Histórico e as ações no canhoto.
 - **Envio com barra de progresso.** Criar, editar, resgatar, concluir e conversar travam o botão enquanto o pedido está em andamento; cliques repetidos não geram tasks duplicadas.

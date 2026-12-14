@@ -93,6 +93,8 @@
   }
 
   function atualizarAoVivo() {
+    // O aviso do próprio resgate espera o canhoto terminar de se soltar.
+    if (state.rasgando) { clearTimeout(state.esperaRasgo); state.esperaRasgo = setTimeout(atualizarAoVivo, 300); return; }
     clearTimeout(recargaTimer);
     recargaTimer = setTimeout(async () => {
       if (!state.token) return;
@@ -183,12 +185,12 @@
   function filaCard(t) {
     const disponivel = t.status === 'aberta' && !t.responsavel, time = timeInfo(t.criador.equipe), prazo = prazoInfo(t);
     const acao = t.permissoes.resgatar ? `<button class="tk-btn" data-claim="${t.id}">Resgatar</button>` : `<span class="tk-status ${t.status}">${disponivel ? 'Na fila' : statusNome(t.status)}</span>`;
-    return `<article class="tk ${disponivel?'':'tk-papel'}" style="--team:${esc(time.cor)};--tinta:${tintaPara(time.cor)}" data-open="${t.id}" tabindex="0">
-      <div class="tk-lateral">${barras(t.codigo)}<span>${esc(t.codigo)}</span></div>
+    return `<article class="tk ${disponivel?'':'tk-papel'} ${t.responsavel?'tk-destacada':''} ${t.permissoes.resgatar?'tk-rasgavel':''}" style="--team:${esc(time.cor)};--tinta:${tintaPara(time.cor)}" data-open="${t.id}" tabindex="0">
+      <div class="tk-corpo"><div class="tk-lateral">${barras(t.codigo)}<span>${esc(t.codigo)}</span></div>
       <div class="tk-titulo"><strong>${esc(t.tipo.nome)}</strong><div><span class="tk-cliente">${esc(t.cliente||'Sem cliente')}</span>${t.quantidade?`<span class="tk-selo">${t.quantidade} ${t.quantidade===1?'imagem':'imagens'}</span>`:''}${['alta','urgente'].includes(t.urgencia)?`<span class="tk-selo cheio">${t.urgencia}</span>`:''}</div></div>
       <div class="tk-campo tk-pessoa"><small>Solicitante</small><b>${esc(t.criador.nome)}</b><small>${esc(time.nome)} para ${esc(t.time.nome)}</small></div>
       <div class="tk-campo tk-resp"><small>Responsável</small><b>${t.responsavel?esc(t.responsavel.nome):'Ninguém ainda'}</b></div>
-      <div class="tk-campo tk-prazo ${prazo.classe}"><small>Prazo</small><b>${prazoCurto(t)}</b></div>
+      <div class="tk-campo tk-prazo ${prazo.classe}"><small>Prazo</small><b>${prazoCurto(t)}</b></div></div>
       <div class="tk-canhoto"><div class="tk-acao"><div class="tk-tempo" data-clock="${t.id}">${tempo(t)}<small>${disponivel?'na fila':'até o resgate'}</small></div>${acao}</div>${barras(t.codigo+'b')}</div>
     </article>`;
   }
@@ -329,6 +331,32 @@
     }
     render();
   }
+  // O canhoto fica meio rasgado enquanto o servidor responde, se solta só com a
+  // confirmação e o ingresso desliza até "Em produção". Se falhar, volta ao lugar.
+  function resgatar(b) {
+    if (b.dataset.enviando) return;
+    const id = b.dataset.claim, cartao = b.closest('.tk'), anima = cartao && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let preso = !!cartao;
+    if (cartao) { state.rasgando = (state.rasgando || 0) + 1; cartao.classList.add('rasgando'); }
+    const solta = () => { if (preso) { preso = false; state.rasgando -= 1; } };
+    return enviando(b, 'Resgatando…', async () => {
+      await api(`/tarefas/${id}/resgatar`, { method: 'POST' });
+      let antes = null;
+      if (anima && cartao.isConnected) {
+        cartao.classList.add('rasgou'); await new Promise((ok) => setTimeout(ok, 420));
+        if (cartao.isConnected) antes = cartao.getBoundingClientRect().top;
+      }
+      solta();
+      await recarregar(true); toast('Task resgatada para você');
+      const novo = antes === null ? null : $(`.tk[data-open="${id}"]`);
+      if (novo) {
+        const dy = antes - novo.getBoundingClientRect().top, curva = 'cubic-bezier(.2,.75,.25,1)';
+        novo.style.zIndex = 5;
+        novo.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 480, easing: curva }).onfinish = () => { novo.style.zIndex = ''; };
+        $('.tk-canhoto', novo).animate([{ opacity: 0, transform: 'translate(46px,10px) rotate(7deg)' }, { opacity: 1, transform: 'none' }], { duration: 300, delay: 360, easing: curva, fill: 'backwards' });
+      }
+    }).catch((x) => { solta(); cartao?.classList.remove('rasgando', 'rasgou'); toast(x.message); atualizarAoVivo(); });
+  }
   function fecharFicha() { if (!state.detalhe) return; state.detalhe = null; history.pushState({},'',raizTasky || '/'); render(); }
   function abrirModal(base, editando) { $('#modal')?.remove(); document.body.insertAdjacentHTML('beforeend', modalNova(base, editando)); bind(); $('#task-form select:not([disabled])')?.focus(); }
   async function carregarAdmin(){ const j=await api('/admin'); state.admin=j; state.cadastros_pendentes=(j.cadastros||[]).length; render(); }
@@ -368,7 +396,7 @@
     $$('[data-share]').forEach(b=>b.onclick=async()=>{try{const t=state.detalhe;await copiarTexto(shareUrl(t));toast('Link copiado')}catch(x){toast(x.message)}});
     $$('[data-copy-assets]').forEach(b=>b.onclick=async()=>{try{await copiarTexto(b.dataset.copyAssets);toast('Caminho dos assets copiado')}catch(x){toast(x.message)}});
     $$('[data-copy-drive]').forEach(b=>b.onclick=async()=>{try{await copiarTexto(b.dataset.copyDrive);toast('Link do Drive copiado')}catch(x){toast(x.message)}});
-    $$('[data-claim]').forEach(b=>b.onclick=e=>{e.stopPropagation();enviando(b,'Resgatando…',async()=>{await api(`/tarefas/${b.dataset.claim}/resgatar`,{method:'POST'});await recarregar(true);toast('Task resgatada para você')}).catch(x=>{toast(x.message);atualizarAoVivo()})});
+    $$('[data-claim]').forEach(b=>b.onclick=e=>{e.stopPropagation();resgatar(b)});
     $$('[data-transferir]').forEach(b=>b.onclick=()=>{const s=$('#transferir-para');if(!s.value){toast('Escolha para quem transferir');s.focus();return}const nome=s.selectedOptions[0].textContent,responsavel_id=s.value;enviando(b,'Transferindo…',async()=>{await api(`/tarefas/${b.dataset.transferir}/transferir`,{method:'POST',body:{responsavel_id}});await recarregar(true);toast(`Task transferida para ${nome}`)}).catch(x=>toast(x.message))});
     $$('[data-concluir]').forEach(b=>b.onclick=()=>enviando(b,'Concluindo…',async()=>{await api(`/tarefas/${b.dataset.concluir}`,{method:'PUT',body:{status:'concluida'}});await recarregar(true);toast('Task concluída')}).catch(x=>toast(x.message)));
     $$('[data-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Excluir esta task? A pasta e os arquivos no Drive serão preservados.'))return;try{await api(`/tarefas/${b.dataset.delete}`,{method:'DELETE'});state.detalhe=null;history.pushState({},'',raizTasky || '/');await recarregar(false);toast('Task excluída')}catch(x){toast(x.message)}});
