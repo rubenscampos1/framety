@@ -989,3 +989,9 @@ body,.main{background:#07090c}
   .topbar .top-actions{grid-column:2;grid-row:1}
 }
 @container (max-width:680px){.tk-destacada .tk-tempo,.tk-destacada .tk-tempo small{white-space:normal}.tk-destacada .tk-tempo small{display:block;margin:0}}
+
+/* ── Largura da página ──────────────────────────────────────────────────────
+   O conteúdo ocupa o espaço que houver: ao recolher o menu, tudo se alarga em vez
+   de só escorregar para o lado. Em telas enormes para em 1840px, centralizado. */
+.topbar,.home-barra,.queue-section,.queue-section:not(.team-work-section),.personal-grid,.personal-grid.duas,.settings-layout{max-width:none}
+@media(min-width:761px){.main{padding-inline:max(clamp(28px,3.4vw,64px),calc((100% - 1840px)/2))}}
