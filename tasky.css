@@ -667,99 +667,217 @@ body,.main{background:#07090c}
 .transfer select{flex:1;min-width:0}
 .transfer-vazio{margin:4px 0 0;color:var(--ink-2);font-size:13.5px}
 
-/* Task aberta: janela centralizada que cabe inteira na tela. Só os quadros de
-   conteúdo longo (briefing, arquivos, chat, histórico) rolam, por dentro. */
-.drawer-wrap{align-items:center;justify-content:center;padding:20px}
-.drawer.ticket{display:flex;flex-direction:column;width:min(1120px,100%);height:auto;max-height:100%;overflow:hidden;background:color-mix(in srgb,var(--team) 4%,#e3e2dd)}
-.ticket .drawer-head{position:relative;flex:none;align-items:center;padding:12px 24px;background:transparent}
-.ticket .drawer-head h2{margin:2px 0 0;font-size:20px;line-height:1.25;letter-spacing:-.02em}
-.ticket .drawer-head p{margin:1px 0 0;font-size:14px}
-.ticket .drawer-body{display:flex;flex:0 1 auto;flex-direction:column;min-height:0;padding:0;overflow:hidden}
-.ticket-actions{position:relative;flex:none;margin:0;padding:9px 24px;border-top:0}
-.ficha{display:grid;flex:0 1 auto;grid-template-columns:minmax(0,1.6fr) minmax(290px,1fr);grid-template-rows:minmax(0,1fr);min-height:0}
-.ficha-principal,.ficha-lado{display:flex;flex-direction:column;gap:14px;min-width:0;min-height:0;padding:16px 24px 20px}
-.ficha-lado{border-left:1px solid rgba(37,42,47,.16)}
-.ficha-principal>*,.ficha-lado>*{flex:none}
-.ficha .sec-briefing,.ficha .sec-arquivos,.ficha .sec-chat,.ficha .sec-historico{display:flex;flex:0 1 auto;flex-direction:column;min-height:0}
-.ficha .sec-briefing{flex-shrink:2;min-height:88px}
-.ficha .sec-arquivos{min-height:74px}
-.ficha .sec-chat{min-height:150px}
-.ficha .sec-historico{flex-shrink:3;min-height:78px}
-.ficha .note,.ficha .media-grid,.ficha .chat,.ficha .timeline{min-height:0;overflow:auto;overscroll-behavior:contain}
-.ficha .chat{max-height:300px}
-.ficha .timeline{max-height:150px}
-.ficha .media-grid{max-height:330px}
-.ficha .section-title,.ficha .chat-send{flex:none}
-.ticket .section{margin:0;padding:0;border:0}
-.ticket .section .field{margin:0}
-.ticket .field label{margin-bottom:4px}
-.ticket .section-title{min-height:0;margin-bottom:6px}
-.ticket .section-title h3{margin:0;font-size:14.5px}
-.ficha-resumo{border:1px solid #a9adae;border-radius:7px;overflow:hidden}
-.ticket .ticket-route{margin:0;padding:9px 14px;border:0;border-bottom:1px solid #a9adae;border-radius:0;background:rgba(255,255,255,.2)}
-.ticket-route strong{font-size:15px}
-.ticket .detail-grid{border:0;border-radius:0}
-.ticket .detail-stat{padding:7px 14px}
-.ticket .detail-stat strong{margin-top:1px;font-size:14px}
-.ticket .note{padding:10px 13px;font-size:14px;line-height:1.5}
-.ticket .links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.ticket .link-row{min-width:0;min-height:42px;margin:0;padding:5px 6px 5px 12px;font-size:13.5px}
-.ticket .link-row>*{min-width:0}
-.ticket .link-row .btn{flex:none}
-.ticket .link-row:has(#final-url){grid-column:1/-1}
-.ticket .drive-link{flex-direction:row;align-items:center}
-.ticket .drive-link .btn{width:auto}
-.ticket .drive-link a{overflow:hidden;white-space:nowrap}
-.ticket .field input,.ticket .field select{padding:8px 11px;font-size:14px}
-.ticket .media-grid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
-.sem-arquivos{grid-column:1/-1;padding:10px 13px;border:1px dashed #a9adae;border-radius:7px;color:var(--ink-2);font-size:13.5px}
-.ticket .message{padding:7px 11px;font-size:14px}
-.ticket .message p{margin:2px 0 0}
-.ticket .chat-send{margin-top:8px}
-.ticket .chat-send input{min-width:0;padding:8px 11px;font-size:14px}
-.ficha-lado .timeline{gap:7px}
-.ficha-lado .timeline li{grid-template-columns:1fr;gap:0;font-size:13px}
-.ficha-lado .timeline time{font-size:12px}
-@media(max-height:700px) and (min-width:861px){
-  .drawer-wrap{padding:10px}
-  .ticket .drawer-head{padding-block:8px}
-  .ticket .drawer-head h2{font-size:18px}
-  .ticket-actions{padding-block:7px}
-  .ficha-principal,.ficha-lado{gap:10px;padding-block:11px 13px}
-  .ticket .drawer-head p{display:inline}
-}
-/* Estreito demais para duas colunas (celular): uma coluna, com rolagem normal. */
-@media(max-width:860px){
-  .drawer.ticket{overflow:auto}
-  .ticket .drawer-head{position:sticky;top:0;background:color-mix(in srgb,var(--team) 4%,#e3e2dd)}
-  .ticket .drawer-body,.ficha,.ficha-principal,.ficha-lado{display:block;overflow:visible}
-  .ficha-principal>*+*,.ficha-lado>*+*{margin-top:18px!important}
-  .ficha-lado{border-left:0;border-top:1px solid rgba(37,42,47,.16)}
-  .ficha .note,.ficha .media-grid{max-height:none}
-  .ticket .drawer-body{flex:none}
-}
-@media(max-width:760px){
-  .drawer-wrap{padding:0}
-  .drawer.ticket{height:100%;border:0}
-  .ticket .drawer-head,.ticket-actions,.ficha-principal,.ficha-lado{padding-inline:16px}
-  .ticket .links{grid-template-columns:minmax(0,1fr)}
-  .ticket .ticket-route{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)!important}
-  .ticket .ticket-route>*{grid-column:auto!important}
-  .ticket .field input,.ticket .field select,.ticket .link-row input,.ticket .chat-send input{font-size:16px}
-}
 #recarregar{width:44px;height:44px;padding:0}
 #recarregar.girando svg{animation:girar .7s linear infinite}
 @keyframes girar{to{transform:rotate(360deg)}}
-@media(min-width:861px){
-  .ticket .detail-grid{grid-template-columns:repeat(auto-fit,minmax(96px,1fr))}
-  .ticket .detail-stat{padding-inline:12px 6px}
-  .ticket .detail-stat strong{font-size:13.5px;white-space:nowrap}
+/* ── Fila em ingressos: cor cheia do time para o que espera resgate, papel
+   claro com canhoto colorido para o que já está em produção. ─────────────── */
+.queue-stack{container-type:inline-size;gap:11px}
+.tk{
+  --canhoto:196px;--corpo:var(--team);--faixa:color-mix(in srgb,var(--team) 86%,#000);--texto:var(--tinta);
+  position:relative;display:grid;grid-template-columns:62px minmax(0,1.75fr) minmax(0,1fr) minmax(0,.85fr) minmax(0,.7fr) var(--canhoto);
+  min-height:104px;color:var(--texto);background:var(--corpo);cursor:pointer;transition:transform .16s ease-out,filter .16s;
+  -webkit-mask:
+    radial-gradient(circle 9px at calc(100% - var(--canhoto)) 0,#0000 96%,#000),
+    radial-gradient(circle 9px at calc(100% - var(--canhoto)) 100%,#0000 96%,#000),
+    radial-gradient(circle 4px at 0 50%,#0000 94%,#000) 0 0/51% 13px repeat-y,
+    radial-gradient(circle 4px at 100% 50%,#0000 94%,#000) 100% 0/51% 13px repeat-y;
+  -webkit-mask-composite:source-in,source-in,source-over,source-over;
+  mask:
+    radial-gradient(circle 9px at calc(100% - var(--canhoto)) 0,#0000 96%,#000),
+    radial-gradient(circle 9px at calc(100% - var(--canhoto)) 100%,#0000 96%,#000),
+    radial-gradient(circle 4px at 0 50%,#0000 94%,#000) 0 0/51% 13px repeat-y,
+    radial-gradient(circle 4px at 100% 50%,#0000 94%,#000) 100% 0/51% 13px repeat-y;
+  mask-composite:intersect,intersect,add,add;
 }
-@media(max-height:700px) and (min-width:861px){
-  .ticket-route strong{display:inline;margin-right:7px}
-  .ticket-route>div>span{display:none}
+.tk-papel{--corpo:#e6e2d6;--texto:#1b1c1f}
+.tk:hover{transform:translateY(-2px);filter:brightness(1.05)}
+.tk:focus-visible{outline:3px solid var(--texto);outline-offset:-8px}
+.tk-barras{flex:none;display:block;width:20px;align-self:stretch}
+.tk-lateral{display:flex;align-items:stretch;gap:5px;padding:15px 0 15px 14px}
+.tk-lateral span{writing-mode:vertical-rl;transform:rotate(180deg);font:700 12px/1 "Barlow Condensed",sans-serif;letter-spacing:.08em;text-align:center;white-space:nowrap}
+.tk-titulo{display:flex;min-width:0;padding:12px 16px 12px 14px;flex-direction:column;justify-content:center;gap:6px}
+.tk-titulo>strong{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;font:800 27px/.98 "Barlow Condensed","Albert Sans",sans-serif;letter-spacing:.005em;text-transform:uppercase;text-wrap:balance}
+.tk-titulo>div{display:flex;align-items:center;gap:7px;min-width:0}
+.tk-cliente{overflow:hidden;font-size:14.5px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+.tk-selo{flex:none;padding:2px 8px;border:1.5px solid currentColor;border-radius:5px;font:700 13.5px/1.2 "Barlow Condensed",sans-serif;text-transform:uppercase}
+.tk-selo.cheio{color:var(--corpo);border-color:var(--texto);background:var(--texto)}
+.tk-campo{display:flex;min-width:0;margin:16px 0;padding:0 14px;border-left:1.5px solid color-mix(in srgb,var(--texto) 26%,transparent);flex-direction:column;justify-content:center}
+.tk-campo small{overflow:hidden;font-size:12px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
+.tk-campo b{overflow:hidden;margin:1px 0;font:700 19px/1.12 "Barlow Condensed","Albert Sans",sans-serif;text-overflow:ellipsis;white-space:nowrap}
+.tk-prazo b{font-size:24px;font-weight:800;line-height:1;text-transform:uppercase;white-space:normal}
+.tk-prazo.sem b{font-size:19px;font-weight:700;text-transform:none}
+.tk-prazo.atrasada b,.tk-prazo.hoje b{align-self:flex-start;max-width:100%;margin-top:3px;padding:3px 8px;border-radius:5px;color:var(--corpo);background:var(--texto);font-size:18px}
+.tk-prazo.atrasada b{color:#fff;background:#a3172a}
+.tk-canhoto{display:flex;align-items:stretch;gap:12px;min-width:0;padding:15px 15px 15px 16px;color:var(--tinta);background:var(--faixa);border-left:2px dashed color-mix(in srgb,var(--tinta) 55%,transparent)}
+.tk-acao{display:flex;flex:1;min-width:0;flex-direction:column;justify-content:center;gap:8px}
+.tk-tempo{font:800 22px/1 "Barlow Condensed",sans-serif;white-space:nowrap}
+.tk-tempo small{margin-left:5px;font:500 12px "Albert Sans",sans-serif}
+.tk-btn{position:relative;overflow:hidden;width:100%;height:38px;border:0;border-radius:7px;color:var(--team);background:var(--tinta);font:700 18px/1 "Barlow Condensed",sans-serif;text-transform:uppercase;letter-spacing:.02em;cursor:pointer;transition:filter .15s}
+.tk-btn:hover{filter:brightness(1.35)}
+.tk-btn.is-sending{font-size:15px;cursor:progress}
+.tk-status{font:700 18px/1.1 "Barlow Condensed",sans-serif;text-transform:uppercase}
+
+@container (max-width:1000px){
+  .tk{--canhoto:176px;grid-template-columns:58px minmax(0,1.7fr) minmax(0,1fr) minmax(0,.75fr) var(--canhoto)}
+  .tk-resp{display:none}
+  .tk-titulo>strong{font-size:24px}
 }
-.drawer.ticket{color-scheme:light}
-.ficha .note,.ficha .chat,.ficha .timeline,.ficha .media-grid{scrollbar-width:thin;scrollbar-color:#9a9d9b transparent}
-.queue-copy>strong,.queue-copy strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal}
-.queue-due strong{white-space:normal}
+@container (max-width:680px){
+  .tk{--canhoto:112px;grid-template-columns:34px minmax(0,1fr) var(--canhoto);grid-template-rows:1fr auto}
+  .tk-lateral{grid-row:1/3;padding:13px 0 13px 11px}
+  .tk-lateral .tk-barras{display:none}
+  .tk-titulo{padding:13px 10px 4px 8px}
+  .tk-titulo>strong{-webkit-line-clamp:3;font-size:21px}
+  .tk-titulo>div{flex-wrap:wrap}
+  .tk-pessoa{display:none}
+  .tk-prazo{grid-column:2;margin:0 0 13px;padding:0 8px;border:0;flex-direction:row;justify-content:flex-start;align-items:center;gap:6px}
+  .tk-prazo b,.tk-prazo.sem b,.tk-prazo.atrasada b,.tk-prazo.hoje b{align-self:center;margin:0;font-size:17px}
+  .tk-canhoto{grid-column:3;grid-row:1/3;padding:13px 12px}
+  .tk-canhoto .tk-barras{display:none}
+  .tk-tempo small{display:block;margin:2px 0 0}
+  .tk-btn{height:44px}
+}
+.tk-prazo.atrasada b,.tk-prazo.hoje b{overflow:visible;text-overflow:clip}
+@container (min-width:681px) and (max-width:1000px){
+  .tk-prazo{padding:0 8px 0 12px}
+  .tk-prazo.atrasada b,.tk-prazo.hoje b{padding:3px 6px;font-size:16px}
+  .tk-tempo small{display:block;margin:2px 0 0}
+  .tk-acao{gap:6px}
+}
+
+/* ── Ingresso em pé: task aberta e cadastro. Cabe inteiro na tela; só o texto
+   longo de cada guia rola, por dentro do próprio quadro. ─────────────────── */
+.drawer-wrap,.modal-wrap{align-items:center;justify-content:center;padding:14px}
+.tv{--papel:#e6e2d6;--lapis:#1b1c1f;--suave:#54544f;--risco:rgba(27,28,31,.24);display:flex;flex-direction:column;width:min(540px,100%);height:min(780px,100%);color:var(--lapis);color-scheme:light;font-size:14px;animation:tv-sobe .2s cubic-bezier(.2,.8,.3,1)}
+@keyframes tv-sobe{from{transform:translateY(14px);opacity:0}}
+.com-ficha .tv{animation:none}
+.tv [hidden]{display:none!important}
+.tv h2,.tv p{margin:0}
+.tv-topo,.tv-corpo,.tv-canhoto{mask-composite:intersect;-webkit-mask-composite:source-in}
+.tv-topo{
+  position:relative;flex:none;padding:21px 26px 17px;color:var(--tinta);background:var(--team);
+  -webkit-mask-image:radial-gradient(circle 11px at 0 100%,#0000 96%,#000),radial-gradient(circle 11px at 100% 100%,#0000 96%,#000),radial-gradient(circle 4.5px at 50% 0,#0000 94%,#000);
+  mask-image:radial-gradient(circle 11px at 0 100%,#0000 96%,#000),radial-gradient(circle 11px at 100% 100%,#0000 96%,#000),radial-gradient(circle 4.5px at 50% 0,#0000 94%,#000);
+  -webkit-mask-size:auto,auto,15px 100%;mask-size:auto,auto,15px 100%;
+}
+.tv-codigo{display:flex;align-items:center;gap:10px;margin-right:52px;font:700 15px/1 "Barlow Condensed",sans-serif;letter-spacing:.06em;text-transform:uppercase}
+.tv-codigo .tk-barras{width:150px;height:24px;align-self:auto}
+.tv-topo h2{display:-webkit-box;overflow:hidden;margin:13px 0 7px;-webkit-box-orient:vertical;-webkit-line-clamp:2;font:800 35px/.96 "Barlow Condensed","Albert Sans",sans-serif;text-transform:uppercase;text-wrap:balance}
+.tv-form .tv-topo h2{margin-bottom:0}
+.tv-sub{display:flex;align-items:center;gap:7px;min-width:0}
+.tv-sub .tk-cliente{font-size:15.5px}
+.tv-sub .tk-selo.cheio{color:var(--team);border-color:var(--tinta);background:var(--tinta)}
+.tv-fechar{position:absolute;top:17px;right:20px;display:grid;width:40px;height:40px;place-items:center;border:0;border-radius:8px;color:var(--team);background:var(--tinta);font:600 21px/1 "Albert Sans",sans-serif;cursor:pointer}
+.tv-corpo{
+  display:flex;flex:1 1 auto;flex-direction:column;min-height:0;padding:15px 26px;background:var(--papel);
+  -webkit-mask-image:radial-gradient(circle 11px at 0 0,#0000 96%,#000),radial-gradient(circle 11px at 100% 0,#0000 96%,#000),radial-gradient(circle 11px at 0 100%,#0000 96%,#000),radial-gradient(circle 11px at 100% 100%,#0000 96%,#000);
+  mask-image:radial-gradient(circle 11px at 0 0,#0000 96%,#000),radial-gradient(circle 11px at 100% 0,#0000 96%,#000),radial-gradient(circle 11px at 0 100%,#0000 96%,#000),radial-gradient(circle 11px at 100% 100%,#0000 96%,#000);
+}
+.tv-canhoto{
+  position:relative;flex:none;display:grid;gap:11px;padding:15px 26px 22px;color:var(--tinta);background:color-mix(in srgb,var(--team) 86%,#000);
+  -webkit-mask-image:radial-gradient(circle 11px at 0 0,#0000 96%,#000),radial-gradient(circle 11px at 100% 0,#0000 96%,#000),radial-gradient(circle 4.5px at 50% 100%,#0000 94%,#000);
+  mask-image:radial-gradient(circle 11px at 0 0,#0000 96%,#000),radial-gradient(circle 11px at 100% 0,#0000 96%,#000),radial-gradient(circle 4.5px at 50% 100%,#0000 94%,#000);
+  -webkit-mask-size:auto,auto,15px 100%;mask-size:auto,auto,15px 100%;
+}
+.tv-canhoto::before{content:"";position:absolute;top:0;left:18px;right:18px;border-top:2px dashed color-mix(in srgb,var(--tinta) 55%,transparent)}
+
+.tv-dados{display:grid;flex:none;grid-template-columns:1.15fr 1.15fr 1fr .95fr;padding-bottom:13px}
+.tv-dados>div{min-width:0;padding:0 11px;border-left:1.5px solid var(--risco)}
+.tv-dados>div:first-child{padding-left:0;border:0}
+.tv-dados small{display:block;overflow:hidden;color:var(--suave);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+.tv-dados b{display:block;overflow:hidden;font:700 18px/1.15 "Barlow Condensed",sans-serif;text-overflow:ellipsis;white-space:nowrap}
+.tv-dados .tk-prazo.atrasada b,.tv-dados .tk-prazo.hoje b{display:inline-block;color:var(--papel);white-space:normal;font-size:16px}
+.tv-dados .tk-prazo.atrasada b{color:#fff}
+
+.tv-guias{display:flex;flex:none;gap:4px;padding:4px;border-radius:9px;background:rgba(27,28,31,.1)}
+.tv-guias button{display:flex;flex:1;min-height:36px;align-items:center;justify-content:center;gap:6px;padding:0 6px;border:0;border-radius:6px;color:var(--lapis);background:transparent;font:700 17px/1 "Barlow Condensed",sans-serif;text-transform:uppercase;cursor:pointer}
+.tv-guias button:hover{background:rgba(27,28,31,.08)}
+.tv-guias button[aria-selected=true]{color:var(--papel);background:var(--lapis)}
+.tv-guias i{font-style:normal;font-size:15px;opacity:.75}
+.tv-paineis{display:flex;flex:1 1 0;min-height:0;padding-top:12px}
+.tv-painel{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;gap:8px}
+.tv-painel>*{flex:none}
+.tv .note,.tv .chat,.tv .timeline,.tv .media-grid{flex:1 1 0;min-height:0;max-height:none;margin:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#98958b transparent}
+.tv .note{padding:11px 13px;border:1px solid var(--risco);border-radius:8px;color:var(--lapis);background:#f3f0e7;font-size:14.5px;line-height:1.5;white-space:pre-wrap}
+.tv .vazio,.tv-barra span{color:var(--suave)}
+.tv .links{display:grid;gap:7px;margin:0}
+.tv .link-row{display:flex;min-width:0;min-height:42px;align-items:center;justify-content:space-between;flex-direction:row;gap:10px;margin:0;padding:4px 5px 4px 13px;border:1px solid var(--risco);border-radius:8px;color:var(--lapis);background:#f3f0e7;font-size:14px;text-decoration:none}
+.tv a.link-row{padding-right:13px}
+.tv .link-row>span,.tv .link-row>a{min-width:0;overflow:hidden;color:inherit;text-overflow:ellipsis;white-space:nowrap}
+.tv .link-row>a{display:flex;flex:1;gap:7px}
+.tv .btn{position:relative;overflow:hidden;width:auto;min-height:0;height:42px;flex:none;padding:0 15px;border:0;border-radius:7px;color:var(--papel);background:var(--lapis);box-shadow:none;font:700 17px/1 "Barlow Condensed",sans-serif;letter-spacing:.02em;text-transform:uppercase;white-space:nowrap}
+.tv .btn.small{height:34px;padding:0 12px;font-size:15.5px}
+.tv .btn:hover{transform:none;filter:brightness(1.3)}
+.tv .btn:disabled:not(.is-sending){opacity:.45}
+.tv-canhoto .btn{color:var(--team);background:var(--tinta)}
+.tv-canhoto .btn.principal{flex:1}
+.tv-canhoto .btn.leve{color:var(--tinta);background:transparent;border:1.5px solid color-mix(in srgb,var(--tinta) 60%,transparent)}
+.tv-canhoto .btn.leve:hover{background:color-mix(in srgb,var(--tinta) 14%,transparent);filter:none}
+.tv-linha{display:flex;gap:8px}
+.tv-envio{display:flex;min-width:0;gap:7px;margin:0}
+.tv-envio>input,.tv-envio>select{flex:1;min-width:0}
+.tv-envio .btn.small{height:38px}
+.tv-barra{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.tv .field{min-width:0;margin:0}
+.tv .field label{display:block;margin:0 0 3px;color:inherit;font-size:12.5px;font-weight:600}
+.shell .tv input,.shell .tv select,.tv input,.tv select,.tv textarea{width:100%;height:38px;margin:0;padding:0 11px;border:1px solid var(--risco);border-radius:7px;color:var(--lapis);background-color:#f3f0e7;box-shadow:none;font-size:14.5px;outline-offset:1px}
+.tv input::placeholder,.tv textarea::placeholder{color:#6d6b63}
+.tv input:focus-visible,.tv select:focus-visible,.tv textarea:focus-visible,.tv button:focus-visible{outline:2.5px solid var(--lapis);outline-offset:2px}
+.tv select option{color:#1b1c1f;background:#f3f0e7}
+.tv-controles{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));grid-auto-flow:column;gap:12px}
+.tv-controles .field:nth-child(2){min-width:0}
+.tv-controles:has(.field:nth-child(2)){grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)}
+.tv-situacao b{display:block;font:700 20px/1.1 "Barlow Condensed",sans-serif;text-transform:uppercase}
+.tv-situacao small{font-size:12px}
+.tv .media-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:8px}
+.tv .chat{display:flex;flex-direction:column;gap:7px;padding:0 4px 0 0}
+.tv .message{max-width:84%;align-self:flex-start;margin:0;padding:8px 12px;border:1px solid var(--risco);border-radius:8px;color:var(--lapis);background:#f3f0e7}
+.tv .message.mine{align-self:flex-end;color:var(--papel);background:var(--lapis)}
+.tv .message strong{font-size:13px}
+.tv .message time{margin-left:7px;color:inherit;font-size:12px;opacity:.75}
+.tv .message p{margin:2px 0 0;color:inherit;font-size:14.5px;overflow-wrap:anywhere}
+.tv .timeline{display:grid;align-content:start;gap:9px;padding:0;list-style:none}
+.tv .timeline li{display:grid;grid-template-columns:128px minmax(0,1fr);gap:10px;margin:0;padding:0;border:0;color:var(--lapis);font-size:14px}
+.tv .timeline time{color:var(--suave);font-size:13px}
+.tv .error{margin:0 0 10px;padding:9px 12px;border:0;border-radius:7px;color:#fff;background:#a3172a;font-size:14px}
+
+.tv-form .tv-corpo{overflow:auto}
+.tv-campos{display:grid;flex:1;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto auto minmax(84px,1fr) auto;gap:11px 12px}
+.tv-campos .inteiro{grid-column:1/-1}
+.tv-trio{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:12px}
+.tv-campos .cresce{display:flex;flex-direction:column}
+.tv textarea{flex:1;min-height:60px;height:auto;padding:9px 11px;line-height:1.45;resize:none}
+
+@media(max-height:720px){
+  .drawer-wrap,.modal-wrap{padding:8px}
+  .tv-topo{padding:16px 24px 12px}
+  .tv-topo h2{margin:8px 0 5px;font-size:28px}
+  .tv-fechar{top:13px}
+  .tv-corpo{padding:11px 24px}
+  .tv-dados{padding-bottom:10px}
+  .tv-canhoto{gap:9px;padding:11px 24px 17px}
+  .tv-campos{gap:7px 12px}
+}
+@media(max-width:560px){
+  .drawer-wrap,.modal-wrap{padding:6px;align-items:center}
+  .tv{height:100%}
+  .tv-topo,.tv-corpo,.tv-canhoto{padding-inline:18px}
+  .tv-topo h2{font-size:29px}
+  .tv-fechar{right:14px}
+  .tv-dados{grid-template-columns:1fr 1fr;gap:9px 0}
+  .tv-dados>div:nth-child(3){padding-left:0;border:0}
+  .tv-guias button{min-height:42px;padding:0 3px;font-size:16px}
+  .tv-controles:has(.field:nth-child(2)){grid-auto-flow:row;grid-template-columns:minmax(0,1fr);gap:8px}
+  .tv-canhoto .tv-linha{flex-wrap:wrap}
+  .tv-canhoto .btn.principal{flex:1 1 100%}
+  .tv-form .tv-canhoto .btn.principal{flex:1}
+  .tv-canhoto .btn.leve{flex:1}
+  .tv .timeline li{grid-template-columns:1fr;gap:0}
+  .shell .tv input,.shell .tv select,.tv input,.tv select,.tv textarea{font-size:16px}
+}
+.tv .link-row span,.tv .link-row b{overflow:hidden;color:inherit;text-overflow:ellipsis}
+.tv .link-row>a:hover{text-decoration:underline}
+.tv .field{display:block}
+.tv-campos .field.cresce{display:flex}
+@media(max-width:560px){.tv-dados small:last-child{display:none}.tv-topo{padding-top:17px;padding-bottom:12px}.tv-topo h2{margin-top:9px}}

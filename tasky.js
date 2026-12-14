@@ -41,7 +41,7 @@
   async function enviando(btn, rotulo, fn) {
     if (!btn) return fn();
     if (btn.dataset.enviando) return;
-    const original = btn.innerHTML, form = btn.form, modal = btn.closest('.modal');
+    const original = btn.innerHTML, form = btn.form, modal = btn.closest('.modal-wrap');
     const travados = modal ? $$('[data-close]', modal) : [];
     btn.dataset.enviando = '1'; btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.classList.add('is-sending');
     btn.innerHTML = `<i class="send-bar"></i><span class="send-label">${esc(rotulo)}</span>`;
@@ -63,7 +63,7 @@
     document.body.appendChild(campo); campo.select(); campo.setSelectionRange(0, campo.value.length);
     const ok = document.execCommand('copy'); campo.remove(); if (!ok) throw new Error('Não foi possível copiar.');
   }
-  function erro(el, e) { let x = $('.error', el); if (!x) { x = document.createElement('div'); x.className = 'error'; el.prepend(x); } x.textContent = e.message; }
+  function erro(el, e) { let x = $('.error', el); if (!x) { x = document.createElement('div'); x.className = 'error'; ($('.tv-corpo', el) || el).prepend(x); } x.textContent = e.message; }
   function iniciais(nome) { return String(nome || '?').split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase(); }
   function duracao(ms) { if (ms < 0) ms = 0; const d = Math.floor(ms / 864e5), h = Math.floor(ms / 36e5) % 24, m = Math.floor(ms / 6e4) % 60; return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}min`; }
   function tempo(t) { const fim = t.resgatado_em || Date.now(); return duracao(new Date(fim) - new Date(t.criado_em)); }
@@ -166,12 +166,31 @@
     const origem=timeInfo(t.criador.equipe);
     return `<article class="task-card history-task" style="--team:${esc(origem.cor)}" data-open="${t.id}" tabindex="0"><span class="priority"></span><div class="task-title"><span class="task-code">${esc(t.codigo)}</span><strong>${esc(t.tipo.nome)}</strong><span class="task-client">${esc(t.cliente || 'Sem cliente')}</span></div><div class="task-meta"><small>FLUXO</small><strong><i class="team-dot"></i>${esc(origem.nome)} <em>→</em> ${esc(t.time.nome)}</strong><span>por ${esc(t.criador.nome)}</span></div><div class="task-meta"><small>PRAZO</small><strong class="prazo ${prazoInfo(t).classe}">${prazoInfo(t).texto}</strong><span>${t.responsavel?`com ${esc(t.responsavel.nome)}`:'sem responsável'}</span></div><div class="task-state"><span class="badge ${t.status}"><i class="dot"></i>${statusNome(t.status)}</span><div class="timebox" data-clock="${t.id}">${tempo(t)}<small>${t.resgatado_em?'até o resgate':'aguardando resgate'}</small></div></div><span class="open-arrow">↗</span></article>`;
   }
+  // Tinta preta ou branca conforme a cor do time, para o ingresso ficar sempre legível.
+  function tintaPara(cor) {
+    const m = /^#([0-9a-f]{6})$/i.exec(cor || ''); if (!m) return '#14161a';
+    const [r, g, b] = [0, 2, 4].map((i) => { const v = parseInt(m[1].slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.2 ? '#14161a' : '#ffffff';
+  }
+  // Código de barras decorativo: o desenho muda com o número da task, mas não é para leitura.
+  function barras(codigo, direcao = 'bottom') {
+    let h = 7; for (const c of String(codigo)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    const partes = []; let y = 0;
+    while (y < 100) { h = (h * 1103515245 + 12345) >>> 0; const a = 1.4 + ((h >>> 16) % 4) * 1.1, v = 1.3 + ((h >>> 20) % 3) * 0.9; partes.push(`currentColor ${y}% ${Math.min(100, y + a)}%`, `transparent ${Math.min(100, y + a)}% ${Math.min(100, y + a + v)}%`); y += a + v; }
+    return `<i class="tk-barras" aria-hidden="true" style="background:linear-gradient(to ${direcao},${partes.join(',')})"></i>`;
+  }
+  const prazoCurto = (t) => { const p = prazoInfo(t); return p.classe || !t.prazo ? p.texto : new Date(`${t.prazo}T00:00:00`).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace(' de ', ' ').replace('.', ''); };
   function filaCard(t) {
-    const disponivel = t.status === 'aberta' && !t.responsavel, solicitante = timeInfo(t.criador.equipe), prazo = prazoInfo(t);
-    const acao = t.permissoes.resgatar
-      ? `<button class="queue-claim is-ready" data-claim="${t.id}"><span>Resgatar</span><b>↗</b></button>`
-      : `<span class="stub-status ${t.status}">${disponivel ? 'Na fila' : statusNome(t.status)}</span>`;
-    return `<article class="queue-card ${disponivel?'is-available':'is-claimed'}" style="--team:${esc(solicitante.cor)}" data-open="${t.id}" tabindex="0"><div class="queue-copy"><div class="queue-tags"><span>${esc(t.codigo)}</span>${['alta','urgente'].includes(t.urgencia)?`<span class="stamp ${t.urgencia}">${t.urgencia}</span>`:''}</div><strong>${esc(t.tipo.nome)}${t.quantidade?` · ${t.quantidade} ${t.quantidade===1?'imagem':'imagens'}`:''}</strong><small>${esc(t.cliente||'Sem cliente')}</small></div><div class="queue-flow"><span>Solicitante</span><strong>${esc(t.criador.nome)}</strong><small><i></i>${esc(solicitante.nome)} para ${esc(t.time.nome)}</small></div><div class="queue-due"><span>Prazo</span><strong class="prazo ${prazo.classe}">${prazo.texto}</strong></div><div class="queue-responsible"><span>Responsável</span><strong>${t.responsavel?esc(t.responsavel.nome):'Ninguém ainda'}</strong></div><div class="ticket-stub"><div class="queue-clock" data-clock="${t.id}">${tempo(t)}<small>${disponivel?'na fila':'até o resgate'}</small></div>${acao}</div></article>`;
+    const disponivel = t.status === 'aberta' && !t.responsavel, time = timeInfo(t.criador.equipe), prazo = prazoInfo(t);
+    const acao = t.permissoes.resgatar ? `<button class="tk-btn" data-claim="${t.id}">Resgatar</button>` : `<span class="tk-status ${t.status}">${disponivel ? 'Na fila' : statusNome(t.status)}</span>`;
+    return `<article class="tk ${disponivel?'':'tk-papel'}" style="--team:${esc(time.cor)};--tinta:${tintaPara(time.cor)}" data-open="${t.id}" tabindex="0">
+      <div class="tk-lateral">${barras(t.codigo)}<span>${esc(t.codigo)}</span></div>
+      <div class="tk-titulo"><strong>${esc(t.tipo.nome)}</strong><div><span class="tk-cliente">${esc(t.cliente||'Sem cliente')}</span>${t.quantidade?`<span class="tk-selo">${t.quantidade} ${t.quantidade===1?'imagem':'imagens'}</span>`:''}${['alta','urgente'].includes(t.urgencia)?`<span class="tk-selo cheio">${t.urgencia}</span>`:''}</div></div>
+      <div class="tk-campo tk-pessoa"><small>Solicitante</small><b>${esc(t.criador.nome)}</b><small>${esc(time.nome)} para ${esc(t.time.nome)}</small></div>
+      <div class="tk-campo tk-resp"><small>Responsável</small><b>${t.responsavel?esc(t.responsavel.nome):'Ninguém ainda'}</b></div>
+      <div class="tk-campo tk-prazo ${prazo.classe}"><small>Prazo</small><b>${prazoCurto(t)}</b></div>
+      <div class="tk-canhoto"><div class="tk-acao"><div class="tk-tempo" data-clock="${t.id}">${tempo(t)}<small>${disponivel?'na fila':'até o resgate'}</small></div>${acao}</div>${barras(t.codigo+'b')}</div>
+    </article>`;
   }
   // Prazo mais próximo primeiro, depois urgência, depois a mais antiga.
   const PESO = { urgente: 0, alta: 1, normal: 2, baixa: 3 };
@@ -229,8 +248,19 @@
   // Ao editar, o tipo atual continua na lista mesmo que tenha sido desativado.
   function tiposDoForm(base) { return base && !state.tipos.some((t) => t.id === base.tipo.id) ? [...state.tipos, base.tipo] : state.tipos; }
   function modalNova(base, editando = false) {
-    const propria = state.usuario.equipe;
-    return `<div class="modal-wrap" id="modal"><div class="modal"><div class="modal-head"><div><span class="eyebrow">${editando?'AJUSTAR PEDIDO':'NOVO PEDIDO'}</span><h2 id="task-modal-title">${editando?'Editar '+esc(base.codigo):'Nova task'}</h2></div><button type="button" class="close" data-close aria-label="Fechar">×</button></div><form class="modal-body" id="task-form" data-edit="${editando&&base?base.id:''}"><div class="row"><div class="field"><label>Para qual time?</label><select name="time_id" id="task-destination" required ${editando&&base.responsavel?'disabled':''}><option value="">Selecione</option>${state.times.filter(t=>editando||state.usuario.admin||t.id!==propria).map(t=>`<option value="${t.id}" ${base&&base.time.id===t.id?'selected':''}>${esc(t.nome)}</option>`).join('')}</select></div><div class="field"><label>Tipo de task</label><select name="tipo_id" id="tipo-select" required><option value="">Selecione</option>${tiposDoForm(base).map(t=>`<option value="${t.id}" data-qtd="${!!t.pede_quantidade}" ${base&&base.tipo.id===t.id?'selected':''}>${esc(t.nome)}</option>`).join('')}</select></div></div><div class="row"><div class="field" id="qtd-field" style="display:none"><label>Quantidade de imagens</label><input name="quantidade" type="number" min="1" max="999" value="${base&&base.quantidade||''}"></div><div class="field"><label>Urgência</label><select name="urgencia">${['baixa','normal','alta','urgente'].map(x=>`<option value="${x}" ${(base?base.urgencia:'normal')===x?'selected':''}>${x[0].toUpperCase()+x.slice(1)}</option>`).join('')}</select></div><div class="field"><label>Prazo</label><input name="prazo" type="date" value="${base&&base.prazo||''}"></div></div><div class="field"><label>Cliente</label><input name="cliente" value="${esc(base&&base.cliente||'')}" maxlength="120" placeholder="Nome do cliente ou empreendimento"></div><div class="field"><label>Briefing</label><textarea name="comentario" maxlength="4000" placeholder="Explique o que precisa ser feito">${esc(base&&base.comentario||'')}</textarea></div><div class="field"><label>Caminho dos assets</label><input name="assets_url" type="text" value="${esc(base&&base.assets_url||'')}" placeholder="C:\\Projetos\\Cliente ou \\\\servidor\\pasta"><small style="color:var(--muted)">Aceita caminho local, pasta de servidor ou link web.</small></div><div class="form-actions"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn">${editando?'Salvar alterações':'Criar task e pasta'}</button></div></form></div></div>`;
+    const propria = state.usuario.equipe, time = timeInfo(editando && base ? base.criador.equipe : propria);
+    return `<div class="modal-wrap" id="modal"><form class="tv tv-form" id="task-form" data-edit="${editando&&base?base.id:''}" style="--team:${esc(time.cor)};--tinta:${tintaPara(time.cor)}" role="dialog" aria-labelledby="task-modal-title">
+      <header class="tv-topo"><div class="tv-codigo">${barras(editando?base.codigo:'nova task','right')}<span>${editando?esc(base.codigo):'Novo pedido'}</span></div><button type="button" class="tv-fechar" data-close aria-label="Fechar">×</button><h2 id="task-modal-title">${base?esc(base.tipo.nome):'Nova task'}</h2></header>
+      <div class="tv-corpo"><div class="tv-campos">
+        <div class="field"><label for="task-destination">Para qual time?</label><select name="time_id" id="task-destination" required ${editando&&base.responsavel?'disabled':''}><option value="">Selecione</option>${state.times.filter(t=>editando||state.usuario.admin||t.id!==propria).map(t=>`<option value="${t.id}" ${base&&base.time.id===t.id?'selected':''}>${esc(t.nome)}</option>`).join('')}</select></div>
+        <div class="field"><label for="tipo-select">Tipo de task</label><select name="tipo_id" id="tipo-select" required><option value="">Selecione</option>${tiposDoForm(base).map(t=>`<option value="${t.id}" data-qtd="${!!t.pede_quantidade}" ${base&&base.tipo.id===t.id?'selected':''}>${esc(t.nome)}</option>`).join('')}</select></div>
+        <div class="field inteiro"><label for="f-cliente">Cliente</label><input id="f-cliente" name="cliente" value="${esc(base&&base.cliente||'')}" maxlength="120" placeholder="Nome do cliente ou empreendimento"></div>
+        <div class="inteiro tv-trio"><div class="field"><label for="f-urgencia">Urgência</label><select id="f-urgencia" name="urgencia">${['baixa','normal','alta','urgente'].map(x=>`<option value="${x}" ${(base?base.urgencia:'normal')===x?'selected':''}>${x[0].toUpperCase()+x.slice(1)}</option>`).join('')}</select></div><div class="field"><label for="f-prazo">Prazo</label><input id="f-prazo" name="prazo" type="date" value="${base&&base.prazo||''}"></div><div class="field" id="qtd-field" style="display:none"><label for="f-qtd">Imagens</label><input id="f-qtd" name="quantidade" type="number" min="1" max="999" value="${base&&base.quantidade||''}"></div></div>
+        <div class="field inteiro cresce"><label for="f-briefing">Briefing</label><textarea id="f-briefing" name="comentario" maxlength="4000" placeholder="Explique o que precisa ser feito">${esc(base&&base.comentario||'')}</textarea></div>
+        <div class="field inteiro"><label for="f-assets">Caminho dos assets</label><input id="f-assets" name="assets_url" type="text" value="${esc(base&&base.assets_url||'')}" placeholder="Caminho local, pasta do servidor ou link"></div>
+      </div></div>
+      <footer class="tv-canhoto"><div class="tv-linha"><button type="button" class="btn leve" data-close>Cancelar</button><button class="btn principal">${editando?'Salvar alterações':'Criar task e pasta'}</button></div></footer>
+    </form></div>`;
   }
   function media(a) {
     if (/^video\//.test(a.tipo)) return `<div class="media"><video src="${esc(a.arquivo)}" poster="${esc(a.capa)}" controls preload="metadata"></video><span class="media-name">${esc(a.nome)}</span></div>`;
@@ -243,17 +273,28 @@
     return ({ criada: 'criou a task', editada: 'editou os dados', resgatada: 'resgatou a task', devolvida: 'devolveu a task à fila', transferida: `transferiu a task ${(h.detalhe || '').replace(/^Para/, 'para')}`, duplicada: 'criou a task a partir de outra', excluida: 'excluiu a task' })[h.acao] || h.acao;
   }
   function drawer(t) {
-    const eu = state.usuario.id;
-    const solicitante = timeInfo(t.criador.equipe);
-    return `<div class="drawer-wrap" id="drawer"><aside class="drawer ticket" data-task="${t.id}" role="dialog" aria-label="${esc(t.codigo)}" style="--team:${esc(solicitante.cor)}"><div class="ticket-led"></div><div class="drawer-head"><div><span class="eyebrow">${esc(t.codigo)} · ${esc(t.urgencia)}</span><h2>${esc(t.tipo.nome)}</h2><p>${esc(t.cliente||'Sem cliente')}</p></div><button class="close" data-close-detail aria-label="Fechar">×</button></div><div class="drawer-body"><div class="copy ticket-actions">${t.permissoes.resgatar?`<button class="btn small principal" data-claim="${t.id}">Resgatar para mim</button>`:''}${t.responsavel&&t.permissoes.conversar&&!encerrada(t)?`<button class="btn small principal" data-concluir="${t.id}">Concluir task</button>`:''}<button class="btn small" data-share="${t.id}">Copiar link</button>${t.permissoes.editar?`<button class="btn ghost small" data-edit-task="${t.id}">Editar</button>`:''}${t.permissoes.excluir?`<button class="btn danger small" data-delete="${t.id}">Excluir</button>`:''}</div><div class="ficha"><div class="ficha-principal"><div class="ficha-resumo"><div class="ticket-route"><div><span>De</span><strong>${esc(solicitante.nome)}</strong><small>${esc(t.criador.nome)}</small></div><b>→</b><div><span>Para</span><strong>${esc(t.time.nome)}</strong><small>${t.responsavel?esc(t.responsavel.nome):'ninguém resgatou ainda'}</small></div></div>
-      <div class="detail-grid"><div class="detail-stat"><span>Situação</span><strong>${statusNome(t.status)}</strong></div><div class="detail-stat"><span>Prazo</span><strong class="prazo ${prazoInfo(t).classe}">${prazoInfo(t).texto}</strong></div>${t.quantidade?`<div class="detail-stat"><span>Quantidade</span><strong>${t.quantidade} ${t.quantidade===1?'imagem':'imagens'}</strong></div>`:''}<div class="detail-stat"><span>Até o resgate</span><strong>${tempo(t)}</strong></div><div class="detail-stat"><span>Tempo total</span><strong>${total(t)}</strong></div></div></div>
-      ${t.comentario?`<section class="section sec-briefing"><div class="section-title"><h3>Briefing</h3></div><div class="note">${esc(t.comentario)}</div></section>`:''}
-      <section class="section"><div class="section-title"><h3>Links e caminhos</h3></div><div class="links">${assetsRow(t.assets_url)}<div class="link-row drive-link"><a href="${esc(t.drive_url||'#')}" target="_blank"><span>Pasta final no Google Drive</span><b>↗</b></a><button class="btn ghost small" data-copy-drive="${esc(t.drive_url||'')}" ${t.drive_url?'':'disabled'}>Copiar link</button></div>${/^https?:\/\//i.test(t.final_url)?`<a class="link-row" href="${esc(t.final_url)}" target="_blank"><span>Entrega final · ${esc(t.final_url)}</span><b>↗</b></a>`:''}${t.permissoes.conversar?`<div class="link-row"><input id="final-url" data-draft="final-${t.id}" aria-label="Link final" value="${esc(t.final_url||'')}" placeholder="Cole aqui o link final"><button class="btn small" data-save-final="${t.id}">Salvar</button></div>`:''}</div></section>
-      <section class="section sec-arquivos"><div class="section-title"><h3>Prévia dos arquivos</h3><button class="btn ghost small" data-refresh-files="${t.id}">Atualizar</button></div>${t.drive_erro?`<div class="error">${esc(t.drive_erro)}</div>`:''}<div class="media-grid">${t.arquivos.length?t.arquivos.map(media).join(''):`<div class="sem-arquivos">Nenhum arquivo ainda. Coloque na pasta do Drive e clique em Atualizar.</div>`}</div></section></div><div class="ficha-lado">${t.permissoes.conversar?`<div class="section"><div class="field"><label for="status-task">Mudar situação</label><select id="status-task" data-id="${t.id}">${['aberta','em_andamento','aguardando','concluida','cancelada'].filter(x=>t.responsavel||x===t.status||['aberta','cancelada'].includes(x)).map(x=>`<option value="${x}" ${t.status===x?'selected':''}>${x==='aberta'&&t.responsavel?'Aberta (devolver à fila)':statusNome(x)}</option>`).join('')}</select></div></div>`:''}
-      ${t.transferir_para?`<div class="section"><div class="field"><label for="transferir-para">Transferir para outra pessoa</label>${t.transferir_para.length?`<div class="transfer"><select id="transferir-para" data-draft="transf-${t.id}"><option value="">Escolha alguém da ${esc(t.time.nome)}</option>${t.transferir_para.map(p=>`<option value="${p.id}">${esc(p.nome)}</option>`).join('')}</select><button class="btn small" data-transferir="${t.id}">Transferir</button></div>`:`<p class="transfer-vazio">Não há outra pessoa cadastrada na ${esc(t.time.nome)}.</p>`}</div></div>`:''}
-      <section class="section sec-chat"><div class="section-title"><h3>Chat da task</h3><span style="color:var(--muted);font-size:12px">${t.responsavel?'Solicitante e responsável':'Disponível após o resgate'}</span></div><div class="chat">${(t.mensagens||[]).map(m=>`<div class="message ${m.autor.id===eu?'mine':''}"><strong>${esc(m.autor.nome)}</strong><time>${fmt(m.em)}</time><p>${esc(m.mensagem)}</p></div>`).join('')}</div>${t.permissoes.conversar?`<form class="chat-send" id="chat-form" data-id="${t.id}"><input name="mensagem" data-draft="chat-${t.id}" maxlength="4000" placeholder="Escreva sobre esta task" autocomplete="off"><button class="btn small">Enviar</button></form>`:''}</section>
-      ${(t.historico||[]).length?`<section class="section sec-historico"><div class="section-title"><h3>Histórico</h3></div><ol class="timeline">${[...t.historico].reverse().map(h=>`<li><time>${fmt(h.em)}</time><span><b>${esc(h.por?h.por.nome:'Sistema')}</b> ${esc(acaoNome(h))}</span></li>`).join('')}</ol></section>`:''}</div></div>
-      </div></aside></div>`;
+    const eu = state.usuario.id, solicitante = timeInfo(t.criador.equipe), prazo = prazoInfo(t), msgs = t.mensagens || [], hist = t.historico || [];
+    // Cada task abre no Pedido; a guia escolhida só vale enquanto ela está aberta.
+    if (state.guiaDe !== t.id) { state.guiaDe = t.id; state.guia = 'pedido'; }
+    const guias = [['pedido', 'Pedido'], ['arquivos', 'Arquivos', t.arquivos.length], ['chat', 'Chat', msgs.length], ['historico', 'Histórico']];
+    const painel = (id, html) => `<section class="tv-painel p-${id}" id="painel-${id}" role="tabpanel" aria-labelledby="guia-${id}" ${state.guia===id?'':'hidden'}>${html}</section>`;
+    return `<div class="drawer-wrap" id="drawer"><aside class="tv" data-task="${t.id}" role="dialog" aria-label="${esc(t.codigo)}" style="--team:${esc(solicitante.cor)};--tinta:${tintaPara(solicitante.cor)}">
+      <header class="tv-topo"><div class="tv-codigo">${barras(t.codigo,'right')}<span>${esc(t.codigo)}</span></div><button class="tv-fechar" data-close-detail aria-label="Fechar">×</button>
+        <h2>${esc(t.tipo.nome)}</h2><div class="tv-sub"><span class="tk-cliente">${esc(t.cliente||'Sem cliente')}</span>${t.quantidade?`<span class="tk-selo">${t.quantidade} ${t.quantidade===1?'imagem':'imagens'}</span>`:''}${['alta','urgente'].includes(t.urgencia)?`<span class="tk-selo cheio">${t.urgencia}</span>`:''}</div></header>
+      <div class="tv-corpo">
+        <div class="tv-dados"><div><small>De</small><b>${esc(t.criador.nome)}</b><small>${esc(solicitante.nome)}</small></div><div><small>Para</small><b>${t.responsavel?esc(t.responsavel.nome):'Ninguém ainda'}</b><small>${esc(t.time.nome)}</small></div><div class="tk-prazo ${prazo.classe}"><small>Prazo</small><b>${prazoCurto(t)}</b></div><div><small>Até o resgate</small><b>${tempo(t)}</b><small>${total(t)} no total</small></div></div>
+        <div class="tv-guias" role="tablist">${guias.map(([id,nome,n])=>`<button type="button" role="tab" id="guia-${id}" data-guia="${id}" aria-controls="painel-${id}" aria-selected="${state.guia===id}">${nome}${n?`<i>${n}</i>`:''}</button>`).join('')}</div>
+        <div class="tv-paineis">
+        ${painel('pedido',`<div class="note">${t.comentario?esc(t.comentario):'<span class="vazio">Pedido sem briefing.</span>'}</div><div class="links">${assetsRow(t.assets_url)}<div class="link-row drive-link"><a href="${esc(t.drive_url||'#')}" target="_blank"><span>Pasta final no Google Drive</span><b>↗</b></a><button class="btn small" data-copy-drive="${esc(t.drive_url||'')}" ${t.drive_url?'':'disabled'}>Copiar link</button></div></div>`)}
+        ${painel('arquivos',`${t.permissoes.conversar?`<div class="tv-envio"><input id="final-url" data-draft="final-${t.id}" aria-label="Link final" value="${esc(t.final_url||'')}" placeholder="Cole aqui o link final"><button class="btn small" data-save-final="${t.id}">Salvar</button></div>`:''}${/^https?:\/\//i.test(t.final_url)?`<a class="link-row" href="${esc(t.final_url)}" target="_blank"><span>Entrega final · ${esc(t.final_url)}</span><b>↗</b></a>`:''}${t.drive_erro?`<div class="error">${esc(t.drive_erro)}</div>`:''}<div class="tv-barra"><span>${t.arquivos.length?'Arquivos na pasta do Drive':'Nenhum arquivo na pasta do Drive ainda.'}</span><button class="btn small" data-refresh-files="${t.id}">Atualizar</button></div><div class="media-grid">${t.arquivos.map(media).join('')}</div>`)}
+        ${painel('chat',`<div class="chat">${msgs.length?msgs.map(m=>`<div class="message ${m.autor.id===eu?'mine':''}"><strong>${esc(m.autor.nome)}</strong><time>${fmt(m.em)}</time><p>${esc(m.mensagem)}</p></div>`).join(''):`<p class="vazio">${t.responsavel?'Nenhuma mensagem ainda.':'O chat abre quando alguém resgatar a task.'}</p>`}</div>${t.permissoes.conversar?`<form class="tv-envio" id="chat-form" data-id="${t.id}"><input name="mensagem" data-draft="chat-${t.id}" maxlength="4000" placeholder="Escreva sobre esta task" autocomplete="off" aria-label="Mensagem"><button class="btn small">Enviar</button></form>`:''}`)}
+        ${painel('historico',`<ol class="timeline">${[...hist].reverse().map(h=>`<li><time>${fmt(h.em)}</time><span><b>${esc(h.por?h.por.nome:'Sistema')}</b> ${esc(acaoNome(h))}</span></li>`).join('')}</ol>`)}
+        </div>
+      </div>
+      <footer class="tv-canhoto">
+        ${t.permissoes.conversar?`<div class="tv-controles"><div class="field"><label for="status-task">Situação</label><select id="status-task" data-id="${t.id}">${['aberta','em_andamento','aguardando','concluida','cancelada'].filter(x=>t.responsavel||x===t.status||['aberta','cancelada'].includes(x)).map(x=>`<option value="${x}" ${t.status===x?'selected':''}>${x==='aberta'&&t.responsavel?'Aberta (devolver à fila)':statusNome(x)}</option>`).join('')}</select></div>${t.transferir_para&&t.transferir_para.length?`<div class="field"><label for="transferir-para">Transferir para</label><div class="tv-envio"><select id="transferir-para" data-draft="transf-${t.id}"><option value="">Alguém da ${esc(t.time.nome)}</option>${t.transferir_para.map(p=>`<option value="${p.id}">${esc(p.nome)}</option>`).join('')}</select><button class="btn small" data-transferir="${t.id}">Transferir</button></div></div>`:''}</div>`:`<div class="tv-situacao"><small>Situação</small><b>${statusNome(t.status)}</b></div>`}
+        <div class="tv-linha">${t.permissoes.resgatar?`<button class="btn principal" data-claim="${t.id}">Resgatar para mim</button>`:''}${t.responsavel&&t.permissoes.conversar&&!encerrada(t)?`<button class="btn principal" data-concluir="${t.id}">Concluir task</button>`:''}<button class="btn leve" data-share="${t.id}">Copiar link</button>${t.permissoes.editar?`<button class="btn leve" data-edit-task="${t.id}">Editar</button>`:''}${t.permissoes.excluir?`<button class="btn leve" data-delete="${t.id}">Excluir</button>`:''}</div>
+      </footer></aside></div>`;
   }
 
   function semConexaoView() { return `<div class="offline"><div class="brand"><span class="brand-mark">T</span>Tasky</div><h1>Sem conexão com o Tasky</h1><p>Sua sessão continua aberta. Verifique a internet e tente de novo.</p><button class="btn" id="tentar-de-novo">Tentar de novo</button></div>`; }
@@ -264,12 +305,12 @@
     $$('[data-draft]', app).forEach((x) => { const base = x.tagName === 'SELECT' ? '' : x.defaultValue; if (x.value !== base) rascunhos.set(x.dataset.draft, x.value); });
     const alvo = app.contains(foco) ? (foco.dataset.draft ? `[data-draft="${foco.dataset.draft}"]` : foco.id ? `#${foco.id}` : '') : '';
     let ini = null, fim = null; try { ini = foco.selectionStart; fim = foco.selectionEnd; } catch (_) {}
-    const antes = $('.drawer', app), QUADROS = ['.drawer', '.chat', '.note', '.media-grid', '.timeline'], rolagem = QUADROS.map((q) => { const x = antes && (q === '.drawer' ? antes : $(q, antes)); return x ? { y: x.scrollTop, fim: x.scrollHeight - x.clientHeight - x.scrollTop < 8 } : null; }), ficha = antes ? antes.dataset.task : '';
+    const antes = $('.tv', app), QUADROS = ['.tv', '.chat', '.note', '.media-grid', '.timeline'], rolagem = QUADROS.map((q) => { const x = antes && (q === '.tv' ? antes : $(q, antes)); return x ? { y: x.scrollTop, fim: x.scrollHeight - x.clientHeight - x.scrollTop < 8 } : null; }), ficha = antes ? antes.dataset.task : '';
     app.innerHTML = state.token && state.usuario ? appView() : state.token && state.semConexao ? semConexaoView() : authView();
     $$('[data-draft]', app).forEach((x) => { if (rascunhos.has(x.dataset.draft)) x.value = rascunhos.get(x.dataset.draft); if (x.tagName === 'SELECT' && x.selectedIndex < 0) x.selectedIndex = 0; });
-    const depois = $('.drawer', app); const mesma = depois && depois.dataset.task === ficha;
+    const depois = $('.tv', app); const mesma = depois && depois.dataset.task === ficha;
     // Cada quadro volta para onde estava; o chat acompanha a última mensagem.
-    if (depois) QUADROS.forEach((q, i) => { const x = q === '.drawer' ? depois : $(q, depois), g = mesma ? rolagem[i] : null; if (!x) return; if (q === '.chat' && (!g || g.fim)) x.scrollTop = x.scrollHeight; else if (g) x.scrollTop = g.y; });
+    if (depois) QUADROS.forEach((q, i) => { const x = q === '.tv' ? depois : $(q, depois), g = mesma ? rolagem[i] : null; if (!x) return; if (q === '.chat' && (!g || g.fim)) x.scrollTop = x.scrollHeight; else if (g) x.scrollTop = g.y; });
     document.body.classList.toggle('com-ficha', !!depois);
     const volta = alvo && $(alvo, app);
     if (volta) { volta.focus({ preventScroll: true }); if (ini != null) try { volta.setSelectionRange(ini, fim); } catch (_) {} }
@@ -308,9 +349,11 @@
     const rec=$('#recarregar'); if(rec) rec.onclick=()=>{rec.disabled=true;rec.classList.add('girando');history.replaceState({},'',`${location.pathname}#frameplus_token=${encodeURIComponent(state.token)}`);location.reload()};
     const nova=$('#new-task'); if(nova) nova.onclick=()=>abrirModal();
     $$('[data-close]').forEach(x=>x.onclick=()=>x.closest('.modal-wrap')?.remove());
+    // Troca de guia sem refazer a tela: nada do que foi digitado se perde.
+    $$('[data-guia]').forEach(b=>b.onclick=()=>{state.guia=b.dataset.guia;$$('[data-guia]').forEach(x=>x.setAttribute('aria-selected',String(x===b)));$$('.tv-painel').forEach(x=>{x.hidden=x.id!==`painel-${state.guia}`});const c=$('.tv .chat');if(state.guia==='chat'&&c)c.scrollTop=c.scrollHeight});
     $$('[data-close-detail]').forEach(x=>x.onclick=fecharFicha);
     const fundo=$('#drawer'); if(fundo) fundo.onmousedown=e=>{if(e.target===fundo)fecharFicha()};
-    const tipo=$('#tipo-select'); if(tipo){const q=()=>{const pede=tipo.selectedOptions[0]?.dataset.qtd==='true',campo=$('#qtd-field input');$('#qtd-field').style.display=pede?'block':'none';campo.disabled=!pede;campo.required=pede};tipo.onchange=q;q()}
+    const tipo=$('#tipo-select'); if(tipo){const q=()=>{const pede=tipo.selectedOptions[0]?.dataset.qtd==='true',campo=$('#qtd-field input');$('#qtd-field').style.display=pede?'block':'none';campo.disabled=!pede;campo.required=pede;$('#task-modal-title').textContent=tipo.value?tipo.selectedOptions[0].textContent:'Nova task'};tipo.onchange=q;q()}
     $$('[data-edit-task]').forEach(b=>b.onclick=()=>abrirModal(state.detalhe,true));
     const tf=$('#task-form'); if(tf)tf.onsubmit=e=>{
       e.preventDefault(); const id=tf.dataset.edit,corpo=formObj(tf); $('.error',tf)?.remove();
@@ -320,7 +363,7 @@
         toast(id?'Task atualizada':`${j.tarefa.codigo} enviada para ${j.tarefa.time.nome}`);
         state.detalhe=j.tarefa; if(!id)history.pushState({},'',`${raizTasky}/t/${j.tarefa.slug}`);
         await recarregar(true);
-      }).catch(x=>{if(tf.isConnected){erro(tf,x);tf.closest('.modal').scrollTop=0}else toast(x.message)});
+      }).catch(x=>{if(tf.isConnected){erro(tf,x);$('.tv-corpo',tf).scrollTop=0}else toast(x.message)});
     };
     $$('[data-share]').forEach(b=>b.onclick=async()=>{try{const t=state.detalhe;await copiarTexto(shareUrl(t));toast('Link copiado')}catch(x){toast(x.message)}});
     $$('[data-copy-assets]').forEach(b=>b.onclick=async()=>{try{await copiarTexto(b.dataset.copyAssets);toast('Caminho dos assets copiado')}catch(x){toast(x.message)}});

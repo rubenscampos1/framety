@@ -29,8 +29,9 @@ Versionamento do Framety. O que está **no ar no Render** é a versão marcada
 ## Tasky — não lançado
 
 - **Aviso de resgate e transferência.** O FramePlus 2.0.17 mostra na área de trabalho quando alguém resgata ou transfere uma task. O responsável (ou um administrador) pode passar a task a outra pessoa do mesmo time.
+- **Fila em ingressos.** Tasks esperando resgate usam a cor cheia do time solicitante; as que estão em produção usam papel claro com canhoto colorido. Código de barras, picote e prazo em destaque.
 - **Botão de recarregar** no Tasky dentro do FramePlus.
-- **Task aberta redesenhada.** Janela centralizada que cabe inteira na tela, sem rolagem, em duas colunas: pedido e arquivos de um lado; situação, transferência, chat e histórico do outro.
+- **Task aberta e cadastro em ingresso vertical.** Centralizados e sem rolagem da janela, com guias Pedido, Arquivos, Chat e Histórico e as ações no canhoto.
 - **Envio com barra de progresso.** Criar, editar, resgatar, concluir e conversar travam o botão enquanto o pedido está em andamento; cliques repetidos não geram tasks duplicadas.
 - **Revisão do Tasky (14/12/2026).** Corrigidos: prazo exibido um dia antes, celular com a tela inicial vazia, busca que perdia o foco, janelas de pedido empilhadas, rascunho apagado por evento de outra pessoa, logout em queda de rede, tempo real que não reconectava e task reaberta sem poder ser resgatada. O login passa a ter o mesmo limite de tentativas do FramePlus. A fila se divide em Esperando resgate, Em produção e Enviadas, ordenada por prazo e urgência; a ficha ganha botão Concluir e histórico.
 - **Tasky integrado ao FramePlus.** O aplicativo ganha um item Tasky no menu principal e abre o painel completo dentro da própria janela, sem segundo login. Tasky e FramePlus usam os mesmos usuários, nomes, senhas, sessões e permissões; o banco separado do Tasky guarda times, categorias, tasks, conversas e histórico.
