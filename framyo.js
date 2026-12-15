@@ -147,12 +147,18 @@ function criarLoja({ pool, arquivo, produto = 'framyo', vazio = VAZIO }) {
     }
   }
 
-  // Gravações em fila: duas requisições ao mesmo tempo nunca se atropelam.
+  // Uma gravação por vez, e cada uma leva o banco inteiro: quem pede enquanto
+  // outra está rodando entra todo na PRÓXIMA, que copia os dados só ao começar.
+  // (Antes cada pedido tinha a sua, uma atrás da outra: com a equipe usando, o
+  // cadastro de um usuário esperava dezenas de gravações para responder.)
   // Se o banco recusar (3 tentativas), quem pediu recebe o erro — a tela
   // avisa em vez de mostrar "salvo" com o dado perdido. A fila segue.
+  let proxima = null;
   function salvar() {
-    const copia = JSON.stringify(dados);
-    const esta = gravando.then(async () => {
+    if (proxima) return proxima;
+    const esta = proxima = gravando.then(async () => {
+      proxima = null;                    // daqui em diante, mudança nova vai para a seguinte
+      const copia = JSON.stringify(dados);
       for (let i = 0; ; i++) {
         try { return await gravar(copia); } catch (e) {
           console.error(`[${nomes.log}] erro ao gravar (tentativa ${i + 1}):`, e.message);
