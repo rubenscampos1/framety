@@ -1848,7 +1848,10 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
   // versão nova, baixam as partes, juntam, conferem o SHA-256 e instalam por
   // cima. Só a última versão fica na nuvem: ao publicar, a anterior é apagada.
   const PARTE_MAX = 9 * 1024 * 1024;
-  const TIPOS_EXTRA = ['pacote'];                 // além do instalador: os arquivos do programa
+  // Além do instalador: "pacote" = os arquivos do programa; "diferenca" = só os
+  // que mudaram desde a versão anterior (para quem está nela).
+  const TIPOS_EXTRA = ['pacote', 'diferenca'];
+  const ACEITA = ['diferenca', 'instalador_depois'];      // o construir.py confere antes de publicar
   const versaoValida = (v) => /^\d{1,3}(\.\d{1,3}){1,3}$/.test(String(v || ''));
   const partesLocais = new Map();                // só testes (sem Cloudinary): versão -> [Buffer]
   const nuvem = () => (process.env.FRAMYO_TESTE_NUVEM ? nuvemDeTeste : process.env.CLOUDINARY_URL ? require('cloudinary').v2 : null);
@@ -1911,8 +1914,9 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
     // reinicia, sem baixar nem rodar executável nenhum (é o que não dispara antivírus).
     res.json(a ? { versao: a.versao, nome: a.nome, tamanho: a.tamanho, sha256: a.sha256, notas: a.notas || '',
                    publicado_em: a.publicado_em, partes: lista(a.partes, ''),
-                   pacote: conjunto(a.pacote, '?tipo=pacote') }
-               : { versao: null });
+                   pacote: conjunto(a.pacote, '?tipo=pacote'),
+                   diferenca: a.diferenca ? { ...conjunto(a.diferenca, '?tipo=diferenca'), de: a.diferenca.de } : null, aceita: ACEITA }
+               : { versao: null, aceita: ACEITA });
   });
 
   // Download de uma parte da nuvem, já desembaralhada. Sem login: o instalador
@@ -1989,33 +1993,37 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
     res.end(p);
   });
 
+  // As partes enviadas têm de ser todas, do tamanho dito, e vir com o SHA-256.
+  function conferirPartes(dito, enviadas, nome) {
+    const qtd = Number(dito.partes);
+    const partes = (enviadas || []).slice(0, qtd);
+    if (!qtd || partes.length !== qtd || partes.some((p) => !p)) throw falha(409, `Faltam partes do ${nome}. Envie de novo.`);
+    const tamanho = partes.reduce((s, p) => s + p.tamanho, 0);
+    if (Number(dito.tamanho) !== tamanho) throw falha(409, `O tamanho do ${nome} não bate (${tamanho} x ${dito.tamanho}). Envie de novo.`);
+    if (!/^[0-9a-f]{64}$/.test(String(dito.sha256 || ''))) throw falha(400, `SHA-256 do ${nome} inválido.`);
+    return { tamanho, sha256: dito.sha256, partes };
+  }
+  const envioDe = (versao) => {
+    const pend = D().atualizacao_envio;
+    if (!pend || pend.versao !== versao) throw falha(409, 'Envie as partes antes de publicar.');
+    return pend;
+  };
+
+  // Publica a versão para todos. O instalador pode vir junto ou depois
+  // (/atualizacao/instalador): quem já tem o FramePlus usa só o pacote.
   r.post('/atualizacao/publicar', publicador, envolve(async (req, res) => {
     const b = req.body || {};
     const versao = String(b.versao || '');
     if (!versaoValida(versao)) throw falha(400, 'Versão inválida (ex.: 1.5.0).');
-    const pend = D().atualizacao_envio;
-    if (!pend || pend.versao !== versao) throw falha(409, 'Envie as partes do instalador antes de publicar.');
-    const qtd = Number(b.partes);
-    const partes = pend.partes.slice(0, qtd);
-    if (!qtd || partes.length !== qtd || partes.some((p) => !p)) throw falha(409, 'Faltam partes do instalador. Envie de novo.');
-    const tamanho = partes.reduce((s, p) => s + p.tamanho, 0);
-    if (Number(b.tamanho) !== tamanho) throw falha(409, `O tamanho não bate (${tamanho} x ${b.tamanho}). Envie de novo.`);
-    if (!/^[0-9a-f]{64}$/.test(String(b.sha256 || ''))) throw falha(400, 'SHA-256 inválido.');
-    const conferir = (tipo, nome) => {
-      const dito = b[tipo];
-      if (!dito) return null;
-      const qp = Number(dito.partes);
-      const pp = (pend[tipo] || []).slice(0, qp);
-      if (!qp || pp.length !== qp || pp.some((x) => !x)) throw falha(409, `Faltam partes do ${nome}. Envie de novo.`);
-      const tp = pp.reduce((s2, x) => s2 + x.tamanho, 0);
-      if (Number(dito.tamanho) !== tp) throw falha(409, `O tamanho do ${nome} não bate (${tp} x ${dito.tamanho}). Envie de novo.`);
-      if (!/^[0-9a-f]{64}$/.test(String(dito.sha256 || ''))) throw falha(400, `SHA-256 do ${nome} inválido.`);
-      return { tamanho: tp, sha256: dito.sha256, partes: pp };
-    };
-    const pacote = conferir('pacote', 'pacote');
+    const pend = envioDe(versao);
+    if (!b.partes && !b.pacote) throw falha(400, 'Envie o programa ou o instalador.');
+    const inst = b.partes ? conferirPartes(b, pend.partes, 'instalador') : { tamanho: 0, sha256: null, partes: [] };
+    const pacote = b.pacote ? conferirPartes(b.pacote, pend.pacote, 'pacote') : null;
+    const diferenca = b.diferenca ? { ...conferirPartes(b.diferenca, pend.diferenca, 'pacote de diferença'), de: String(b.diferenca.de || '') } : null;
+    if (diferenca && (!pacote || !versaoValida(diferenca.de))) throw falha(400, 'Diferença sem o pacote inteiro ou sem a versão de origem.');
     const anterior = D().atualizacao;
-    D().atualizacao = { versao, nome: limpaTexto(b.nome, 120) || `FramePlus Setup ${versao}.exe`, tamanho, sha256: b.sha256,
-                        notas: limpaTexto(b.notas, 2000), partes, pacote, publicado_em: agora(), por: req.usuario.id };
+    D().atualizacao = { versao, nome: limpaTexto(b.nome, 120) || `FramePlus Setup ${versao}.exe`, ...inst,
+                        notas: limpaTexto(b.notas, 2000), pacote, diferenca, publicado_em: agora(), por: req.usuario.id };
     delete D().atualizacao_envio;
     await loja.salvar();
     // só a última versão fica na nuvem
@@ -2024,7 +2032,17 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
       await c.api.delete_resources_by_prefix(pastaNuvem(anterior.versao) + '/', { resource_type: 'raw' })
         .catch((e) => console.error('[framyo] apagar versão antiga:', e.message));
     }
-    res.json({ ok: true, versao, tamanho, partes: qtd });
+    res.json({ ok: true, versao, tamanho: inst.tamanho, partes: inst.partes.length });
+  }));
+
+  // O instalador da versão que já está no ar.
+  r.post('/atualizacao/instalador', publicador, envolve(async (req, res) => {
+    const b = req.body || {}, a = D().atualizacao, versao = String(b.versao || '');
+    if (!a || a.versao !== versao) throw falha(409, 'Publique a versão antes do instalador dela.');
+    Object.assign(a, conferirPartes(b, envioDe(versao).partes, 'instalador'), { nome: limpaTexto(b.nome, 120) || a.nome });
+    delete D().atualizacao_envio;
+    await loja.salvar();
+    res.json({ ok: true, versao, tamanho: a.tamanho, partes: a.partes.length });
   }));
 
   // ── calendário de posts (Google Drive) ──────────────────────────────────────
