@@ -808,7 +808,7 @@ body,.main{background:#07090c}
 .tv .vazio,.tv-barra span{color:var(--suave)}
 .tv .links{display:grid;gap:7px;margin:0}
 .tv .link-row{display:flex;min-width:0;min-height:42px;align-items:center;justify-content:space-between;flex-direction:row;gap:10px;margin:0;padding:4px 5px 4px 13px;border:1px solid var(--risco);border-radius:8px;color:var(--lapis);background:#f3f0e7;font-size:14px;text-decoration:none}
-.tv a.link-row{padding-right:13px}
+.tv a.link-row{padding-right:13px}.tv .link-row>.sem-pasta{flex:1;opacity:.75}
 .tv .link-row>span,.tv .link-row>a{min-width:0;overflow:hidden;color:inherit;text-overflow:ellipsis;white-space:nowrap}
 .tv .link-row>a{display:flex;flex:1;gap:7px}
 .tv .btn{position:relative;overflow:hidden;width:auto;min-height:0;height:42px;flex:none;padding:0 15px;border:0;border-radius:7px;color:var(--papel);background:var(--lapis);box-shadow:none;font:700 17px/1 "Barlow Condensed",sans-serif;letter-spacing:.02em;text-transform:uppercase;white-space:nowrap}

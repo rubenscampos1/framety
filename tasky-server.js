@@ -127,7 +127,33 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
     } catch (e) { t.acesso_erro = `A pasta do Drive ainda pede acesso a quem recebe o link. ${e.message}`; return false; }
   }
 
-  async function garantirPasta(t) {
+  // Criar a pasta leva alguns segundos no Google: quem envia a task não espera.
+  // A tela mostra "criando a pasta" e se atualiza sozinha quando ela fica pronta.
+  const criandoPasta = new Map(), tentouEm = new Map();
+  function garantirPasta(t) {
+    if (!criandoPasta.has(t.id)) {
+      tentouEm.set(t.id, Date.now());
+      criandoPasta.set(t.id, fazerPasta(t).finally(() => criandoPasta.delete(t.id)));
+    }
+    return criandoPasta.get(t.id);
+  }
+  function pastaDepois(t) {
+    if (t.drive_id || criandoPasta.has(t.id) || Date.now() - (tentouEm.get(t.id) || 0) < 120000) return;
+    garantirPasta(t).then(() => loja.salvar()).catch((e) => console.error('[tasky] pasta da task:', e.message))
+      .then(() => publicar('pasta', t));
+  }
+  // Abrir a task mostra na hora o que já se sabe dos arquivos e confere o Drive por trás.
+  const conferindo = new Set();
+  function arquivosDepois(t) {
+    pastaDepois(t);                                       // (servidor reiniciado antes de a pasta nascer)
+    if (!t.drive_id || conferindo.has(t.id)) return;
+    const retrato = () => JSON.stringify([t.arquivos || [], t.drive_erro || '', t.acesso_erro || '']), antes = retrato();
+    conferindo.add(t.id);
+    conferirArquivos(t, false).catch((e) => console.error('[tasky] arquivos da task:', e.message))
+      .then(() => { conferindo.delete(t.id); if (retrato() !== antes) publicar('arquivos', t); });
+  }
+
+  async function fazerPasta(t) {
     if (!google.conectado()) { t.drive_erro = 'A conta Google ainda não foi conectada no FramePlus.'; return; }
     try {
       // O servidor roda em UTC: sem o fuso, a noite do dia 31 cairia no mês seguinte.
@@ -179,6 +205,7 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
       resgatado_em: t.resgatado_em || null, concluido_em: t.concluido_em || null, criador: membro(usuarioPorId(t.criador_id) || { id: t.criador_id, nome: 'Usuário removido' }),
       responsavel: t.responsavel_id ? membro(usuarioPorId(t.responsavel_id) || { id: t.responsavel_id, nome: 'Usuário removido' }) : null,
       drive_url: t.drive_id ? `https://drive.google.com/drive/folders/${t.drive_id}` : null, drive_erro: t.drive_erro || t.acesso_erro || null,
+      drive_criando: !t.drive_id && criandoPasta.has(t.id),
       arquivos, arquivos_em: t.arquivos_em || null, mensagens_n: (t.mensagens || []).length,
       permissoes: { editar: podeEditar(u, t), excluir: podeEditar(u, t), resgatar: !!u.equipe && u.equipe === t.time_id && !t.responsavel_id && t.status === 'aberta', conversar: podeConversar(u, t), admin: !!u.admin },
       ...(completo ? { transferir_para: podeTransferir(u, t) ? candidatos(t).map((x) => ({ id: x.id, nome: x.nome })) : null, mensagens: (t.mensagens || []).map((m) => ({ ...m, autor: membro(usuarioPorId(m.autor_id) || { id: m.autor_id, nome: 'Usuário removido' }) })),
@@ -248,7 +275,7 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
   r.get('/tasky/tarefas/:id', autenticar, envolve(async (req, res) => {
     const t = tarefaPorId(req.params.id);
     if (!t || !podeVer(req.usuario, t)) throw falha(404, 'Task não encontrada.');
-    await conferirArquivos(t, false);
+    arquivosDepois(t);
     res.json({ tarefa: publico(t, req.usuario, true) });
   }));
 
@@ -279,11 +306,20 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
   r.get('/tasky/publico/:slug', envolve(async (req, res) => {
     const t = T().tarefas.find((x) => !x.excluido_em && x.slug && x.slug === req.params.slug);
     if (!t) throw falha(404, 'Essa task não existe mais ou o link está incompleto.');
-    await conferirArquivos(t, false);
+    if (t.arquivos_em) arquivosDepois(t); else await conferirArquivos(t, false);      // sem login não há atualização ao vivo
     res.set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
     res.json(somenteLeitura(t));
   }));
 
+  async function guardarNova(t) {
+    T().tarefas.push(t);
+    try { await loja.salvar(); } catch (e) {              // não gravou: sai, para o novo envio não virar uma task repetida
+      const i = T().tarefas.indexOf(t); if (i >= 0) T().tarefas.splice(i, 1);
+      throw e;
+    }
+    pastaDepois(t);
+    publicar('criada', t);
+  }
   r.post('/tasky/tarefas', autenticar, envolve(async (req, res) => {
     const b = req.body || {};
     const tipo = tipoPorId(texto(b.tipo_id, 80));
@@ -301,10 +337,7 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
       quantidade, cliente: texto(b.cliente, 120), comentario: texto(b.comentario, 4000), assets_url: texto(b.assets_url, 1000), final_url: texto(b.final_url, 1000),
       status: 'aberta', criador_id: req.usuario.id, responsavel_id: null, criado_em: agora(), atualizado_em: agora(), mensagens: [], historico: [] };
     historico(t, req.usuario, 'criada', `Enviada para ${time.nome}`);
-    T().tarefas.push(t);
-    await garantirPasta(t);
-    await loja.salvar();
-    publicar('criada', t);
+    await guardarNova(t);
     res.json({ tarefa: publico(t, req.usuario, true) });
   }));
 
@@ -378,7 +411,7 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
       status: 'aberta', criador_id: req.usuario.id, responsavel_id: null, criado_em: agora(), atualizado_em: agora(), resgatado_em: null, concluido_em: null,
       drive_id: null, drive_pai: null, drive_erro: null, arquivos: [], arquivos_em: null, mensagens: [], historico: [] };
     historico(t, req.usuario, 'duplicada', `Criada a partir de ${origem.codigo}`);
-    T().tarefas.push(t); await garantirPasta(t); await loja.salvar(); publicar('criada', t);
+    await guardarNova(t);
     res.json({ tarefa: publico(t, req.usuario, true) });
   }));
 
@@ -456,7 +489,10 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
     const u = { id: novoId('u_'), nome: c.nome, usuario: c.usuario, senha: c.senha, admin: false, marketing: false,
       ativo: true, equipe, projetos: [], criado_em: agora() };
     U().usuarios.push(u); T().cadastros.splice(i, 1);
-    await Promise.all([lojaUsuarios.salvar(), loja.salvar()]);
+    try { await Promise.all([lojaUsuarios.salvar(), loja.salvar()]); } catch (e) {     // não gravou: volta a ficar pendente
+      U().usuarios.splice(U().usuarios.indexOf(u), 1); T().cadastros.push(c);
+      throw e;
+    }
     publicar('cadastro_aprovado');
     res.json({ usuario: membro(u) });
   }));

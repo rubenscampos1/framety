@@ -103,14 +103,26 @@ const VAZIO_TASKY = () => ({ usuarios: [], sessoes: {}, tasky: {}, google: {} })
 
 const DIAS_DE_COPIA = 30;             // cópias diárias guardadas (framyo_backup)
 
+const COPIA_MS = Number(process.env.FRAMYO_COPIA_MS) || 10 * 60000;      // no máximo uma cópia inteira a cada 10 min
+
+// O banco é um objeto só na memória, guardado no Postgres em partes: uma linha
+// por chave do primeiro nível (usuarios, sessoes, chat, meets, youtube…). Cada
+// gravação leva só as partes que mudaram, numa transação. (Antes ia tudo, duas
+// vezes: aprovar uma pessoa esperava regravar as reuniões e o chat inteiros.)
+// A tabela antiga (*_store, tudo numa linha) e a cópia do dia são refeitas
+// dentro do próprio banco, por trás, sem ninguém esperar.
+// Voltar para um servidor anterior a isto: ele lê *_store. Para depois avançar
+// de novo sem perder o que ele gravou, esvazie *_partes antes.
 function criarLoja({ pool, arquivo, produto = 'framyo', vazio = VAZIO }) {
   const nomes = produto === 'tasky'
-    ? { store: 'tasky_store', backup: 'tasky_backup', constraint: 'tasky_uma_linha', log: 'tasky' }
-    : { store: 'framyo_store', backup: 'framyo_backup', constraint: 'framyo_uma_linha', log: 'framyo' };
+    ? { store: 'tasky_store', partes: 'tasky_partes', backup: 'tasky_backup', constraint: 'tasky_uma_linha', log: 'tasky' }
+    : { store: 'framyo_store', partes: 'framyo_partes', backup: 'framyo_backup', constraint: 'framyo_uma_linha', log: 'framyo' };
   let dados = null;
   let pronto = null;
   let gravando = Promise.resolve();
-  let copiaDoDia = null;               // dia (AAAA-MM-DD) da última cópia de segurança
+  let gravados = new Map();            // chave -> impressão do que está no banco
+  let esperaCopia = null;
+  const impressao = (s) => crypto.createHash('sha1').update(s).digest('base64');
 
   async function carregar() {
     if (pool) {
@@ -118,8 +130,17 @@ function criarLoja({ pool, arquivo, produto = 'framyo', vazio = VAZIO }) {
         id INTEGER PRIMARY KEY DEFAULT 1, data JSONB NOT NULL, CONSTRAINT ${nomes.constraint} CHECK (id = 1))`);
       await pool.query(`CREATE TABLE IF NOT EXISTS ${nomes.backup} (
         dia DATE PRIMARY KEY, data JSONB NOT NULL, gravado_em TIMESTAMPTZ NOT NULL DEFAULT now())`);
-      const r = await pool.query(`SELECT data FROM ${nomes.store} WHERE id = 1`);
-      dados = r.rows.length ? r.rows[0].data : vazio();
+      await pool.query(`CREATE TABLE IF NOT EXISTS ${nomes.partes} (
+        chave TEXT PRIMARY KEY, data JSONB NOT NULL, gravado_em TIMESTAMPTZ NOT NULL DEFAULT now())`);
+      const p = await pool.query(`SELECT chave, data FROM ${nomes.partes}`);
+      gravados = new Map();
+      if (p.rows.length) {
+        dados = {};
+        for (const l of p.rows) { dados[l.chave] = l.data; gravados.set(l.chave, impressao(JSON.stringify(l.data))); }
+      } else {                         // primeira vez neste formato: a próxima gravação leva todas as partes, juntas
+        const r = await pool.query(`SELECT data FROM ${nomes.store} WHERE id = 1`);
+        dados = r.rows.length ? r.rows[0].data : vazio();
+      }
     } else if (fs.existsSync(arquivo)) {
       // Arquivo ilegível: para aqui (sem trocar por um banco vazio na próxima gravação).
       dados = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
@@ -129,26 +150,53 @@ function criarLoja({ pool, arquivo, produto = 'framyo', vazio = VAZIO }) {
     dados = Object.assign(vazio(), dados);
   }
 
-  async function gravar(copia) {
-    if (pool) {
-      await pool.query(`INSERT INTO ${nomes.store} (id, data) VALUES (1, $1)
-                        ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data`, [copia]);
-      // Uma cópia por dia (a do fim do dia fica), guardando os últimos 30 dias.
-      const dia = new Date().toISOString().slice(0, 10);
-      await pool.query(`INSERT INTO ${nomes.backup} (dia, data) VALUES ($1, $2)
-                        ON CONFLICT (dia) DO UPDATE SET data = EXCLUDED.data, gravado_em = now()`, [dia, copia]);
-      if (copiaDoDia !== dia) {
-        copiaDoDia = dia;
-        await pool.query(`DELETE FROM ${nomes.backup} WHERE dia < CURRENT_DATE - $1::int`, [DIAS_DE_COPIA]);
-      }
-    } else {
-      fs.writeFileSync(arquivo + '.tmp', copia);
-      fs.renameSync(arquivo + '.tmp', arquivo);
+  // Fotografa agora o que mudou; devolve a função que grava (pode ser repetida se o banco falhar).
+  function preparar() {
+    if (!pool) {
+      const copia = JSON.stringify(dados);
+      return async () => { fs.writeFileSync(arquivo + '.tmp', copia); fs.renameSync(arquivo + '.tmp', arquivo); };
     }
+    const mudou = [], vivas = new Set();
+    for (const chave of Object.keys(dados)) {
+      const texto = JSON.stringify(dados[chave]);
+      if (texto === undefined) continue;
+      vivas.add(chave);
+      const marca = impressao(texto);
+      if (gravados.get(chave) !== marca) mudou.push({ chave, texto, marca });
+    }
+    const sumiu = [...gravados.keys()].filter((k) => !vivas.has(k));
+    return async () => {
+      if (!mudou.length && !sumiu.length) return;
+      // Um comando só: ou entram todas as partes, ou nenhuma.
+      const tirar = `DELETE FROM ${nomes.partes} WHERE chave = ANY($1::text[])`;
+      if (!mudou.length) await pool.query(tirar, [sumiu]);
+      else {
+        const linhas = mudou.map((_, i) => `($${i * 2 + 2}, $${i * 2 + 3}::jsonb, now())`).join(', ');
+        await pool.query(`WITH tirar AS (${tirar}) INSERT INTO ${nomes.partes} (chave, data, gravado_em) VALUES ${linhas}
+                          ON CONFLICT (chave) DO UPDATE SET data = EXCLUDED.data, gravado_em = EXCLUDED.gravado_em`,
+                         [sumiu, ...mudou.flatMap((m) => [m.chave, m.texto])]);
+      }
+      for (const m of mudou) gravados.set(m.chave, m.marca);
+      for (const k of sumiu) gravados.delete(k);
+      if (!esperaCopia) { esperaCopia = setTimeout(() => { esperaCopia = null; copiar(); }, COPIA_MS); esperaCopia.unref(); }
+    };
   }
 
-  // Uma gravação por vez, e cada uma leva o banco inteiro: quem pede enquanto
-  // outra está rodando entra todo na PRÓXIMA, que copia os dados só ao começar.
+  // Uma cópia por dia (a última fica), dos últimos 30 dias. O banco junta as partes sozinho.
+  async function copiar() {
+    const dia = new Date().toISOString().slice(0, 10);
+    try {
+      await pool.query(`WITH tudo AS (SELECT jsonb_object_agg(chave, data) AS data FROM ${nomes.partes} HAVING count(*) > 0),
+                        antiga AS (INSERT INTO ${nomes.store} (id, data) SELECT 1, data FROM tudo
+                                   ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data)
+                        INSERT INTO ${nomes.backup} (dia, data) SELECT $1::date, data FROM tudo
+                        ON CONFLICT (dia) DO UPDATE SET data = EXCLUDED.data, gravado_em = now()`, [dia]);
+      await pool.query(`DELETE FROM ${nomes.backup} WHERE dia < CURRENT_DATE - $1::int`, [DIAS_DE_COPIA]);
+    } catch (e) { console.error(`[${nomes.log}] cópia de segurança:`, e.message); }
+  }
+
+  // Uma gravação por vez: quem pede enquanto outra está rodando entra todo na
+  // PRÓXIMA, que copia os dados só ao começar.
   // (Antes cada pedido tinha a sua, uma atrás da outra: com a equipe usando, o
   // cadastro de um usuário esperava dezenas de gravações para responder.)
   // Se o banco recusar (3 tentativas), quem pediu recebe o erro — a tela
@@ -158,9 +206,9 @@ function criarLoja({ pool, arquivo, produto = 'framyo', vazio = VAZIO }) {
     if (proxima) return proxima;
     const esta = proxima = gravando.then(async () => {
       proxima = null;                    // daqui em diante, mudança nova vai para a seguinte
-      const copia = JSON.stringify(dados);
+      const gravar = preparar();
       for (let i = 0; ; i++) {
-        try { return await gravar(copia); } catch (e) {
+        try { return await gravar(); } catch (e) {
           console.error(`[${nomes.log}] erro ao gravar (tentativa ${i + 1}):`, e.message);
           if (i >= 2) throw Object.assign(new Error('Não foi possível salvar no banco agora. Tente de novo em instantes.'), { status: 503 });
           await new Promise((ok) => setTimeout(ok, 500 * 2 ** i));

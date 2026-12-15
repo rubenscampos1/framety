@@ -87,10 +87,16 @@ function criarGoogle(loja, retorno) {
   const pronto = () => conectado() && !!G().raiz_id;
 
   // Pasta com esse nome dentro de "pai" (cria se não existir). Guarda o id.
-  async function pastaFilha(pai, nome) {
+  // Dois pedidos juntos esperam a mesma busca (senão nasceriam duas pastas do mês).
+  const procurando = new Map();
+  function pastaFilha(pai, nome) {
     const chave = `${pai}/${nome}`;
     G().cache_pastas = G().cache_pastas || {};
-    if (G().cache_pastas[chave]) return G().cache_pastas[chave];
+    if (G().cache_pastas[chave]) return Promise.resolve(G().cache_pastas[chave]);
+    if (!procurando.has(chave)) procurando.set(chave, acharOuCriar(pai, nome, chave).finally(() => procurando.delete(chave)));
+    return procurando.get(chave);
+  }
+  async function acharOuCriar(pai, nome, chave) {
     const q = `'${pai}' in parents and name = '${nome.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' and mimeType = '${PASTA}' and trashed = false`;
     const achou = await api('GET', `/files?${qs({ q, fields: 'files(id)', includeItemsFromAllDrives: 'true', pageSize: '5' })}`);
     const id = achou.files && achou.files[0] ? achou.files[0].id

@@ -108,10 +108,9 @@
     recargaTimer = setTimeout(async () => {
       if (!state.token) return;
       try {
-        if (state.aba === 'config' || state.aba === 'admin') {
-          state.admin = await api('/admin');
-          await recarregar(true);
-        } else await recarregar(true);
+        const admin = state.aba === 'config' || state.aba === 'admin' ? api('/admin') : null;
+        if (admin) admin.catch(() => {});
+        await recarregar(true, admin);
       } catch (e) { if (state.token) console.warn('[Tasky] atualização em tempo real:', e.message); }
     }, 90);
   }
@@ -119,20 +118,25 @@
   async function conectarTempoReal() {
     if (!state.token || streamToken === state.token) return;
     if (streamAbort) streamAbort.abort();
-    const token = state.token, controle = new AbortController();
+    const token = state.token, controle = new AbortController(); let vigia = null;
     streamAbort = controle; streamToken = token;
     try {
       const r = await fetch(API + '/stream', { headers: { Authorization: `Bearer ${token}` }, signal: controle.signal, cache: 'no-store' });
       if (!r.ok || !r.body) throw new Error('Canal indisponível');
       const leitor = r.body.getReader(), dec = new TextDecoder(); let resto = '';
+      // O servidor dá sinal a cada 25 s. Muito tempo calado é canal morto: encerra, para reconectar.
+      const vigiar = () => { clearTimeout(vigia); vigia = setTimeout(() => leitor.cancel().catch(() => {}), 60000); };
+      vigiar();
       while (state.token === token) {
         const { value, done } = await leitor.read(); if (done) break;
+        vigiar();
         resto += dec.decode(value, { stream: true });
         const blocos = resto.split('\n\n'); resto = blocos.pop() || '';
         for (const bloco of blocos) if (/^event: mudou/m.test(bloco)) atualizarAoVivo();
       }
     } catch (e) { if (e.name !== 'AbortError') console.warn('[Tasky] tempo real:', e.message); }
     finally {
+      clearTimeout(vigia);
       if (streamAbort === controle) { streamAbort = null; streamToken = null; }
       // O canal também termina sem erro (deploy, proxy). Reconecta e busca o que perdeu.
       if (state.token === token && !controle.signal.aborted) setTimeout(() => { conectarTempoReal(); atualizarAoVivo(); }, 2500);
@@ -325,7 +329,7 @@
         <div class="tv-dados"><div><small>De</small><b>${esc(t.criador.nome)}</b><small>${esc(solicitante.nome)}</small></div><div><small>Para</small><b>${t.responsavel?esc(t.responsavel.nome):'Ninguém ainda'}</b><small>${esc(t.time.nome)}</small></div><div class="tk-prazo ${prazo.classe}"><small>Prazo</small><b>${prazoCurto(t)}</b></div><div><small>Até o resgate</small><b>${tempo(t)}</b><small>${total(t)} no total</small></div></div>
         <div class="tv-guias" role="tablist">${guias.map(([id,nome,n])=>`<button type="button" role="tab" id="guia-${id}" data-guia="${id}" aria-controls="painel-${id}" aria-selected="${state.guia===id}">${nome}${n?`<i>${n}</i>`:''}</button>`).join('')}</div>
         <div class="tv-paineis">
-        ${painel('pedido',`<div class="note">${t.comentario?esc(t.comentario):'<span class="vazio">Pedido sem briefing.</span>'}</div><div class="links">${assetsRow(t.assets_url)}<div class="link-row drive-link"><a href="${esc(t.drive_url||'#')}" target="_blank"><span>Pasta final no Google Drive</span><b>↗</b></a><button class="btn small" data-copy-drive="${esc(t.drive_url||'')}" ${t.drive_url?'':'disabled'}>Copiar link</button></div></div>`)}
+        ${painel('pedido',`<div class="note">${t.comentario?esc(t.comentario):'<span class="vazio">Pedido sem briefing.</span>'}</div><div class="links">${assetsRow(t.assets_url)}<div class="link-row drive-link">${t.drive_url?`<a href="${esc(t.drive_url)}" target="_blank"><span>Pasta final no Google Drive</span><b>↗</b></a>`:`<span class="sem-pasta">${t.drive_criando?'Criando a pasta no Google Drive…':'A pasta do Google Drive ainda não foi criada'}</span>`}<button class="btn small" data-copy-drive="${esc(t.drive_url||'')}" ${t.drive_url?'':'disabled'}>Copiar link</button></div></div>`)}
         ${painel('arquivos',`${t.permissoes.conversar?`<div class="tv-envio"><input id="final-url" data-draft="final-${t.id}" aria-label="Link final" value="${esc(t.final_url||'')}" placeholder="Cole aqui o link final"><button class="btn small" data-save-final="${t.id}">Salvar</button></div>`:''}${/^https?:\/\//i.test(t.final_url)?`<a class="link-row" href="${esc(t.final_url)}" target="_blank"><span>Entrega final · ${esc(t.final_url)}</span><b>↗</b></a>`:''}${t.drive_erro?`<div class="error">${esc(t.drive_erro)}</div>`:''}<div class="tv-barra"><span>${t.arquivos.length?'Arquivos na pasta do Drive':'Nenhum arquivo na pasta do Drive ainda.'}</span>${t.publica?'':`<button class="btn small" data-refresh-files="${t.id}">Atualizar</button>`}</div><div class="media-grid">${t.arquivos.map(media).join('')}</div>`)}
         ${painel('chat',`<div class="chat">${msgs.length?msgs.map(m=>`<div class="message ${m.autor.id===eu?'mine':''}"><strong>${esc(m.autor.nome)}</strong><time>${fmt(m.em)}</time><p>${esc(m.mensagem)}</p></div>`).join(''):`<p class="vazio">${t.responsavel?'Nenhuma mensagem ainda.':'O chat abre quando alguém resgatar a task.'}</p>`}</div>${t.permissoes.conversar?`<form class="tv-envio" id="chat-form" data-id="${t.id}"><input name="mensagem" data-draft="chat-${t.id}" maxlength="4000" placeholder="Escreva sobre esta task" autocomplete="off" aria-label="Mensagem"><button class="btn small">Enviar</button></form>`:''}`)}
         ${painel('historico',`<ol class="timeline">${[...hist].reverse().map(h=>`<li><time>${fmt(h.em)}</time><span><b>${esc(h.por?h.por.nome:'Sistema')}</b> ${esc(acaoNome(h))}</span></li>`).join('')}</ol>`)}
@@ -365,10 +369,18 @@
       if (e.status === 404 && !push) try { const j = await api(`/publico/${encodeURIComponent(id)}`); state.times = [...state.times, ...j.times.filter((x) => !state.times.some((y) => y.id === x.id))]; state.detalhe = j.tarefa; return render(); } catch (_) {}
       if (!push) history.replaceState({},'',raizTasky || '/'); toast(e.status === 404 ? 'Essa task não existe mais ou é de outro time.' : e.message); }
   }
-  async function recarregar(manterDetalhe) {
-    const id = manterDetalhe && state.detalhe && state.detalhe.id; const j = await api('/inicio'); Object.assign(state, j);
+  // Pede tudo junto e desenha uma vez. Se outro pedido começou depois, a resposta
+  // deste é velha e não volta para a tela o que já mudou.
+  let pedidoN = 0;
+  async function recarregar(manterDetalhe, admin) {
+    const n = ++pedidoN, id = manterDetalhe && state.detalhe && state.detalhe.id;
+    const ficha = id ? api(state.detalhe.publica ? `/publico/${id}` : `/tarefas/${id}`) : null;
+    if (ficha) ficha.catch(() => {});
+    const j = await api('/inicio'), a = admin ? await admin : null;
+    if (n !== pedidoN) return;
+    Object.assign(state, j); if (a) state.admin = a;
     if (id) {
-      try { const d = await api(state.detalhe.publica ? `/publico/${id}` : `/tarefas/${id}`); if (state.detalhe && state.detalhe.id === id) state.detalhe = d.tarefa; }
+      try { const d = await ficha; if (state.detalhe && state.detalhe.id === id) state.detalhe = d.tarefa; }
       catch (e) { if (e.status !== 404) throw e; state.detalhe = null; history.replaceState({},'',raizTasky || '/'); toast('Essa task foi excluída ou saiu do seu time.'); }
     }
     render();
@@ -439,7 +451,8 @@
         await completar(); tf.closest('.modal-wrap').remove();
         toast(id?'Task atualizada':`${j.tarefa.codigo} enviada para ${j.tarefa.time.nome}`);
         state.detalhe=j.tarefa; if(!id)history.pushState({},'',`${raizTasky}/t/${j.tarefa.slug}`);
-        await recarregar(true);
+        state.tarefas=[j.tarefa,...state.tarefas.filter(t=>t.id!==j.tarefa.id)].sort((a,b)=>new Date(b.criado_em)-new Date(a.criado_em));
+        render(); atualizarAoVivo();
       }).catch(x=>{if(tf.isConnected){erro(tf,x);$('.tv-corpo',tf).scrollTop=0}else toast(x.message)});
     };
     $$('[data-share]').forEach(b=>b.onclick=async()=>{try{const t=state.detalhe||state.publica;await copiarTexto(shareUrl(t));toast('Link copiado')}catch(x){toast(x.message)}});
@@ -457,8 +470,12 @@
     $$('[data-user-team]').forEach(s=>s.onchange=async()=>{try{await api(`/admin/usuarios/${s.dataset.userTeam}`,{method:'PUT',body:{equipe:s.value}});toast('Time atualizado');state.admin=await api('/admin')}catch(x){toast(x.message)}});
     $$('[data-user-admin]').forEach(b=>b.onclick=async()=>{try{await api(`/admin/usuarios/${b.dataset.userAdmin}`,{method:'PUT',body:{admin:b.dataset.admin!=='true'}});await carregarAdmin();toast('Permissão atualizada')}catch(x){toast(x.message)}});
     $$('[data-remove-user]').forEach(b=>b.onclick=async()=>{if(!confirm('Remover o acesso deste membro ao Tasky?'))return;try{await api(`/admin/usuarios/${b.dataset.removeUser}`,{method:'PUT',body:{ativo:false}});await carregarAdmin();toast('Membro removido')}catch(x){toast(x.message)}});
-    $$('[data-approve-user]').forEach(b=>b.onclick=async()=>{const seletor=$(`[data-pending-team="${b.dataset.approveUser}"]`);if(!seletor?.value)return toast('Escolha o time da pessoa');try{await api(`/admin/cadastros/${b.dataset.approveUser}/aprovar`,{method:'POST',body:{equipe:seletor.value}});state.cadastros_pendentes=Math.max(0,state.cadastros_pendentes-1);await carregarAdmin();toast('Cadastro aprovado')}catch(x){toast(x.message)}});
-    $$('[data-reject-user]').forEach(b=>b.onclick=async()=>{if(!confirm('Recusar este cadastro?'))return;try{await api(`/admin/cadastros/${b.dataset.rejectUser}`,{method:'DELETE'});state.cadastros_pendentes=Math.max(0,state.cadastros_pendentes-1);await carregarAdmin();toast('Cadastro recusado')}catch(x){toast(x.message)}});
+    // O cadastro sai da lista e do aviso assim que o servidor confirma; o resto da tela se atualiza depois.
+    const resolver=(b,id,rotulo,pedir,pronto)=>{const linha=b.closest('.pending-user');$$('button,select',linha).forEach(x=>{if(x!==b)x.disabled=true});
+      enviando(b,rotulo,async()=>{const j=await pedir();pedidoN++;if(state.admin){state.admin.cadastros=(state.admin.cadastros||[]).filter(c=>c.id!==id);if(j.usuario)state.admin.usuarios=[...state.admin.usuarios.filter(u=>u.id!==j.usuario.id),j.usuario];state.cadastros_pendentes=state.admin.cadastros.length}render();toast(pronto)})
+        .catch(x=>{toast(x.message);$$('button,select',linha).forEach(y=>{y.disabled=false})}).then(atualizarAoVivo)};
+    $$('[data-approve-user]').forEach(b=>b.onclick=()=>{const id=b.dataset.approveUser,equipe=$(`[data-pending-team="${id}"]`)?.value;if(!equipe)return toast('Escolha o time da pessoa');resolver(b,id,'Aprovando…',()=>api(`/admin/cadastros/${id}/aprovar`,{method:'POST',body:{equipe}}),'Cadastro aprovado')});
+    $$('[data-reject-user]').forEach(b=>b.onclick=()=>{const id=b.dataset.rejectUser;if(confirm('Recusar este cadastro?'))resolver(b,id,'Recusando…',()=>api(`/admin/cadastros/${id}`,{method:'DELETE'}),'Cadastro recusado')});
     $$('[data-team-form]').forEach(f=>f.onsubmit=async e=>{e.preventDefault();try{await api(`/admin/times/${f.dataset.teamForm}`,{method:'PUT',body:formObj(f)});const inicio=await api('/inicio');Object.assign(state,inicio);state.admin=await api('/admin');render();toast('Cor e nome salvos')}catch(x){erro(f,x)}});
     $$('.color-control input[type="color"]').forEach(i=>i.oninput=()=>i.nextElementSibling.style.setProperty('--swatch',i.value));
     const nt=$('#novo-tipo');if(nt)nt.onsubmit=async e=>{e.preventDefault();const o=formObj(nt);o.pede_quantidade=!!nt.elements.pede_quantidade.checked;try{await api('/admin/tipos',{method:'POST',body:o});$('#novo-tipo')?.reset();await carregarAdmin();toast('Tipo adicionado')}catch(x){erro(nt,x)}};
