@@ -152,7 +152,7 @@
         <div class="tv-guias" role="tablist">${guia('login','Entrar')}${guia('cadastro','Criar conta')}</div>
         ${state.semLink?`<div class="error">${esc(state.semLink)}</div>`:''}${state.cadastroOk?`<div class="success" role="status">${esc(state.cadastroOk)}</div>`:''}
         <div class="field"><label for="auth-nome">Nome</label><input id="auth-nome" name="nome" autocomplete="${cadastro?'name':'username'}" required maxlength="${cadastro?80:150}" value="${esc(state.authNome||'')}"></div>
-        <div class="field"><label for="auth-senha">Senha</label><input id="auth-senha" name="senha" type="password" required ${cadastro?'autocomplete="new-password" minlength="4" placeholder="Mínimo de 4 caracteres"':'autocomplete="current-password"'}></div>
+        <div class="field"><label for="auth-senha">Senha</label><input id="auth-senha" name="senha" type="password" required ${cadastro?'autocomplete="new-password" minlength="4" placeholder="Mínimo de 4 caracteres"':'autocomplete="current-password"'}>${cadastro?'<small class="dica">Os administradores conseguem ver esta senha. Não use uma senha pessoal.</small>':''}</div>
       </div>
       <div class="tv-canhoto"><button class="btn principal">${cadastro?'Pedir acesso':'Entrar'}</button></div>
     </form></main>`;
@@ -278,7 +278,7 @@
     if (!state.admin) return `<div class="empty"><strong>Carregando configurações…</strong></div>`;
     const cadastros = state.admin.cadastros || [];
     return `<div class="settings-layout"><section class="panel pending-settings ${cadastros.length?'has-pending':''}"><div class="settings-head"><div><span class="eyebrow">APROVAÇÕES</span><h2>Cadastros pendentes <b>${cadastros.length}</b></h2><p>Escolha o time antes de liberar o acesso ao Tasky e ao FramePlus.</p></div></div>${cadastros.length?`<div class="pending-users">${cadastros.map(c=>`<div class="pending-user"><span class="member-admin-avatar">${iniciais(c.nome)}</span><div><strong>${esc(c.nome)}</strong><small>Solicitado em ${fmt(c.criado_em)}</small></div><select data-pending-team="${c.id}" data-draft="cad-${c.id}" aria-label="Time de ${esc(c.nome)}"><option value="">Escolha o time</option>${state.admin.times.map(t=>`<option value="${t.id}">${esc(t.nome)}</option>`).join('')}</select><button class="btn small" data-approve-user="${c.id}">Aprovar</button><button class="btn danger small" data-reject-user="${c.id}">Recusar</button></div>`).join('')}</div>`:`<div class="settings-empty">Nenhum cadastro aguardando aprovação.</div>`}</section><section class="panel team-settings"><div class="settings-head"><div><span class="eyebrow">IDENTIDADE</span><h2>Times e cores</h2><p>A cor salva aqui será usada nos LEDs e cards de todo o Tasky.</p></div></div>${state.admin.times.map((t)=>`<form class="team-setting" data-team-form="${t.id}"><label class="color-control"><input type="color" name="cor" value="${esc(t.cor||'#7c6cff')}"><span style="--swatch:${esc(t.cor||'#7c6cff')}"></span></label><input name="nome" value="${esc(t.nome)}" data-draft="time-${t.id}" aria-label="Nome do time"><span>${state.admin.usuarios.filter(u=>u.equipe===t.id).length} membros</span><button class="btn small">Salvar cor e nome</button></form>`).join('')}<form id="novo-time" class="new-team"><input type="color" name="cor" value="#7c6cff"><input class="search" name="nome" data-draft="novo-time" placeholder="Nome do novo time" required><button class="btn secondary small">Adicionar time</button></form></section>
-      <section class="panel members-settings"><div class="settings-head"><div><span class="eyebrow">ACESSOS</span><h2>Membros</h2><p>Troque a equipe, promova administradores ou remova acessos.</p></div></div><div class="members-admin">${state.admin.usuarios.map((u)=>`<div class="member-admin-row"><span class="member-admin-avatar">${iniciais(u.nome)}</span><div><strong>${esc(u.nome)}</strong><small>${esc(timeInfo(u.equipe).nome)}</small></div><select data-user-team="${u.id}"><option value="">Sem time</option>${state.admin.times.map((t)=>`<option value="${t.id}" ${u.equipe===t.id?'selected':''}>${esc(t.nome)}</option>`).join('')}</select><button class="admin-switch ${u.admin?'on':''}" data-user-admin="${u.id}" data-admin="${!!u.admin}">${u.admin?'Admin':'Usuário'}</button>${u.id!==state.usuario.id?`<button class="btn danger small" data-remove-user="${u.id}">Remover</button>`:'<span></span>'}</div>`).join('')}</div></section>
+      <section class="panel members-settings"><div class="settings-head"><div><span class="eyebrow">ACESSOS</span><h2>Membros</h2><p>Veja os logins, troque a equipe, promova administradores ou remova acessos.</p></div><div class="acoes-membros"><button class="btn ghost small" id="logins-time">Logins por time</button><button class="btn small" id="novo-usuario">Novo usuário</button></div></div><div class="members-admin">${state.admin.usuarios.map((u)=>`<div class="member-admin-row"><span class="member-admin-avatar">${iniciais(u.nome)}</span><div><strong>${esc(u.nome)}</strong><small>${esc(timeInfo(u.equipe).nome)}</small></div><select data-user-team="${u.id}"><option value="">Sem time</option>${state.admin.times.map((t)=>`<option value="${t.id}" ${u.equipe===t.id?'selected':''}>${esc(t.nome)}</option>`).join('')}</select><button class="admin-switch ${u.admin?'on':''}" data-user-admin="${u.id}" data-admin="${!!u.admin}">${u.admin?'Admin':'Usuário'}</button><button class="btn ghost small" data-acesso="${u.id}" aria-label="Login e senha de ${esc(u.nome)}">Login</button>${u.id!==state.usuario.id?`<button class="btn danger small" data-remove-user="${u.id}">Remover</button>`:'<span></span>'}</div>`).join('')}</div></section>
       <section class="settings-secondary"><section class="panel"><h2>Tipos de task</h2><div class="type-list">${state.admin.tipos.map((t)=>`<div class="type-item ${t.ativo===false?'off':''}"><div><strong>${esc(t.nome)}</strong><small style="display:block;color:var(--muted)">${t.pede_quantidade?'Pede quantidade':'Sem quantidade'}</small></div><button class="btn ghost small" data-toggle-type="${t.id}" data-active="${t.ativo!==false}">${t.ativo!==false?'Desativar':'Ativar'}</button></div>`).join('')}</div><form id="novo-tipo" style="margin-top:14px"><div class="field"><input name="nome" data-draft="novo-tipo" placeholder="Novo tipo de task" required></div><label style="font-size:13px"><input type="checkbox" name="pede_quantidade"> Pedir quantidade</label><button class="btn small" style="margin-top:10px">Adicionar tipo</button></form></section><section class="panel"><h2>Pasta raiz</h2><p style="color:var(--muted);font-size:13px">As pastas mensais e as tasks são criadas aqui.</p><a class="btn ghost small" href="${esc(state.admin.raiz_url)}" target="_blank">Abrir RAIZ TASKY</a></section></section></div>`;
   }
   function appView() {
@@ -413,6 +413,74 @@
   }
   function fecharFicha() { if (!state.detalhe) return; state.detalhe = null; history.pushState({},'',raizTasky || '/'); render(); }
   function abrirModal(base, editando) { $('#modal')?.remove(); document.body.insertAdjacentHTML('beforeend', modalNova(base, editando)); bind(); $('#task-form select:not([disabled])')?.focus(); }
+  // ── logins: ver, trocar a senha, criar pessoa e copiar por time ──
+  const enderecoTasky = () => `${location.origin}${raizTasky || '/'}`;
+  const textoAcesso = (a) => `${a.nome}\nUsuário: ${a.usuario}\nSenha: ${a.senha || '(a que você já usa)'}`;
+  const textoPessoa = (a) => `Acesso ao Tasky e ao FramePlus\n${enderecoTasky()}\n\n${textoAcesso(a)}`;
+  const textoTime = (nome, lista) => `Acessos ${nome} · Tasky e FramePlus\n${enderecoTasky()}\n\n${lista.map(textoAcesso).join('\n\n')}`;
+  function janela(etiqueta, titulo, corpo, rodape) {
+    $('#modal')?.remove();
+    document.body.insertAdjacentHTML('beforeend', `<div class="modal-wrap" id="modal"><form class="tv tv-form tv-acesso" style="--team:#cfcabb;--tinta:#1b1c1f" role="dialog" aria-labelledby="acesso-titulo"><header class="tv-topo"><div class="tv-codigo"><span>${esc(etiqueta)}</span></div><button type="button" class="tv-fechar" data-close aria-label="Fechar">×</button><h2 id="acesso-titulo">${esc(titulo)}</h2></header><div class="tv-corpo">${corpo}</div><footer class="tv-canhoto"><div class="tv-linha">${rodape}</div></footer></form></div>`);
+    const m = $('#modal'); $$('[data-close]', m).forEach((x) => { x.onclick = () => m.remove(); });
+    m.onkeydown = (e) => { if (e.key === 'Escape') m.remove(); };
+    return m;
+  }
+  const copiar = (t, aviso) => copiarTexto(t).then(() => toast(aviso), (x) => toast(x.message));
+  const cartaoAcesso = (a, gerar) => `<div class="acesso" data-id="${a.id}"><strong>${esc(a.nome)}</strong><dl><dt>Usuário</dt><dd>${esc(a.usuario)}</dd><dt>Senha</dt><dd>${a.senha ? esc(a.senha) : '<em>aparece quando a pessoa entrar de novo</em>'}</dd></dl><div class="acesso-acoes">${gerar ? `<button type="button" class="btn small leve" data-gerar="${a.id}">Nova senha</button>` : ''}<button type="button" class="btn small" data-copiar="${a.id}">Copiar</button></div></div>`;
+  const SAI = 'A pessoa vai precisar entrar de novo no Tasky e no FramePlus com a senha nova.';
+  async function verAcesso(id, pronto) {
+    const a = pronto || (await api(`/admin/acessos?usuario=${encodeURIComponent(id)}`)).acessos[0];
+    if (!a) return toast('Usuário não encontrado.');
+    const m = janela(pronto ? 'Pessoa criada' : 'Login', a.nome, `${cartaoAcesso(a)}${pronto ? '' : `<div class="field"><label for="nova-senha">Trocar a senha</label><div class="tv-envio"><input id="nova-senha" minlength="6" autocomplete="off" spellcheck="false" placeholder="Digite ou deixe vazio para sortear"><button class="btn small">Trocar</button></div><small class="dica">${SAI}</small></div>`}`, '<button type="button" class="btn leve" data-close>Fechar</button>');
+    $('[data-copiar]', m).onclick = () => copiar(textoPessoa(a), 'Login copiado');
+    const f = $('form', m); f.onsubmit = (e) => {
+      e.preventDefault(); if (pronto) return; $('.error', f)?.remove(); const campo = $('#nova-senha', m);
+      enviando($('.tv-envio button', m), 'Trocando…', async () => {
+        const j = await api(`/admin/usuarios/${a.id}/senha`, { method: 'POST', body: { senha: campo.value } });
+        a.senha = j.acesso.senha; $('.acesso dd:last-of-type', m).textContent = a.senha; campo.value = ''; toast('Senha trocada');
+      }).catch((x) => erro(f, x));
+    };
+    if (!pronto) campoPronto('#nova-senha', m);
+  }
+  const campoPronto = (s, m) => $(s, m)?.focus();
+  function novoUsuario() {
+    const times = state.admin.times.map((t) => `<option value="${t.id}">${esc(t.nome)}</option>`).join('');
+    const m = janela('Novo acesso', 'Novo usuário', `<div class="field"><label for="nu-nome">Nome</label><input id="nu-nome" name="nome" required minlength="2" maxlength="80" autocomplete="off"></div><div class="field"><label for="nu-time">Time</label><select id="nu-time" name="equipe" required><option value="">Selecione</option>${times}</select></div><div class="field"><label for="nu-senha">Senha</label><input id="nu-senha" name="senha" minlength="6" autocomplete="off" spellcheck="false" placeholder="Deixe vazio para sortear"></div>`, '<button type="button" class="btn leve" data-close>Cancelar</button><button class="btn principal">Criar usuário</button>');
+    const f = $('form', m); campoPronto('#nu-nome', m);
+    f.onsubmit = (e) => {
+      e.preventDefault(); $('.error', f)?.remove();
+      enviando(botaoDe(f), 'Criando…', async () => {
+        const j = await api('/admin/usuarios', { method: 'POST', body: formObj(f) });
+        pedidoN++; if (state.admin) state.admin.usuarios = [...state.admin.usuarios.filter((u) => u.id !== j.usuario.id), j.usuario];
+        render(); verAcesso(j.usuario.id, j.acesso); atualizarAoVivo();
+      }).catch((x) => erro(f, x));
+    };
+  }
+  function loginsDoTime() {
+    const times = state.admin.times, inicial = state.loginsDe && times.some((t) => t.id === state.loginsDe) ? state.loginsDe : '';
+    const m = janela('Acessos', 'Logins por time', `<div class="field"><label for="lt-time">Time</label><select id="lt-time"><option value="">Selecione</option>${times.map((t) => `<option value="${t.id}" ${t.id === inicial ? 'selected' : ''}>${esc(t.nome)}</option>`).join('')}</select></div><div class="acessos" id="lt-lista"></div>`, '<button type="button" class="btn leve" data-close>Fechar</button><button class="btn principal" disabled>Copiar todos</button>');
+    const f = $('form', m), sel = $('#lt-time', m), tudo = $('.btn.principal', m), quadro = $('#lt-lista', m); let lista = [], n = 0;
+    const nome = () => times.find((t) => t.id === sel.value)?.nome || '';
+    const desenhar = () => {
+      tudo.disabled = !lista.length;
+      quadro.innerHTML = lista.length ? lista.map((a) => cartaoAcesso(a, a.id !== state.usuario.id)).join('') : '<p class="vazio">Ninguém neste time ainda.</p>';
+      $$('[data-copiar]', quadro).forEach((b) => { b.onclick = () => copiar(textoPessoa(lista.find((a) => a.id === b.dataset.copiar)), 'Login copiado'); });
+      $$('[data-gerar]', quadro).forEach((b) => { b.onclick = () => {
+        const a = lista.find((x) => x.id === b.dataset.gerar); if (!confirm(`Sortear uma senha nova para ${a.nome}? ${SAI}`)) return;
+        enviando(b, 'Gerando…', async () => { a.senha = (await api(`/admin/usuarios/${a.id}/senha`, { method: 'POST', body: {} })).acesso.senha; })
+          .then(() => { if (lista.includes(a)) desenhar(); toast('Senha nova pronta'); }, (x) => toast(x.message));
+      }; });
+    };
+    const buscar = async () => {
+      const vez = ++n; lista = []; tudo.disabled = true; state.loginsDe = sel.value;
+      if (!sel.value) { quadro.innerHTML = '<p class="vazio">Escolha um time para ver os logins.</p>'; return; }
+      quadro.innerHTML = '<p class="vazio">Carregando…</p>';
+      try { const j = await api(`/admin/acessos?equipe=${encodeURIComponent(sel.value)}`); if (vez !== n) return; lista = j.acessos; desenhar(); }
+      catch (x) { if (vez === n) quadro.innerHTML = `<p class="vazio">${esc(x.message)}</p>`; }
+    };
+    sel.onchange = buscar; buscar(); sel.focus();
+    f.onsubmit = (e) => { e.preventDefault(); if (lista.length) copiar(textoTime(nome(), lista), `Logins de ${nome()} copiados`); };
+  }
   async function carregarAdmin(){ const j=await api('/admin'); state.admin=j; state.cadastros_pendentes=(j.cadastros||[]).length; render(); }
   function bind() {
     $$('[data-auth-mode]').forEach(b=>b.onclick=()=>{state.authNome=$('#auth-nome').value;state.authMode=b.dataset.authMode;state.cadastroOk='';render()});
@@ -469,6 +537,9 @@
     const chat=$('#chat-form');if(chat)chat.onsubmit=e=>{e.preventDefault();const o=formObj(chat),id=chat.dataset.id;if(!o.mensagem.trim())return;enviando(botaoDe(chat),'Enviando…',async()=>{await api(`/tarefas/${id}/mensagens`,{method:'POST',body:o});const campo=$('#chat-form input[name="mensagem"]');if(campo&&campo.value===o.mensagem)campo.value='';await recarregar(true)}).catch(x=>toast(x.message))};
     $$('[data-user-team]').forEach(s=>s.onchange=async()=>{try{await api(`/admin/usuarios/${s.dataset.userTeam}`,{method:'PUT',body:{equipe:s.value}});toast('Time atualizado');state.admin=await api('/admin')}catch(x){toast(x.message)}});
     $$('[data-user-admin]').forEach(b=>b.onclick=async()=>{try{await api(`/admin/usuarios/${b.dataset.userAdmin}`,{method:'PUT',body:{admin:b.dataset.admin!=='true'}});await carregarAdmin();toast('Permissão atualizada')}catch(x){toast(x.message)}});
+    $$('[data-acesso]').forEach(b=>b.onclick=()=>verAcesso(b.dataset.acesso).catch(x=>toast(x.message)));
+    if($('#novo-usuario'))$('#novo-usuario').onclick=novoUsuario;
+    if($('#logins-time'))$('#logins-time').onclick=loginsDoTime;
     $$('[data-remove-user]').forEach(b=>b.onclick=async()=>{if(!confirm('Remover o acesso deste membro ao Tasky?'))return;try{await api(`/admin/usuarios/${b.dataset.removeUser}`,{method:'PUT',body:{ativo:false}});await carregarAdmin();toast('Membro removido')}catch(x){toast(x.message)}});
     // O cadastro sai da lista e do aviso assim que o servidor confirma; o resto da tela se atualiza depois.
     const resolver=(b,id,rotulo,pedir,pronto)=>{const linha=b.closest('.pending-user');$$('button,select',linha).forEach(x=>{if(x!==b)x.disabled=true});

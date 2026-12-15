@@ -62,6 +62,32 @@ function confereSenha(senha, guardada) {
   const b = Buffer.from(hash, 'hex');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
+// Rubens decidiu (15/12/2026) que os administradores veem as senhas no Tasky.
+// Quem entra continua sendo conferido pelo resumo acima (senha); ao lado fica
+// uma cópia cifrada (senha_v), que só este servidor abre: a chave vem do
+// ambiente e nunca vai para o banco nem para as cópias. Se ela mudar, as senhas
+// somem do painel e voltam quando a pessoa entrar de novo; ninguém perde acesso.
+const chaveDasSenhas = (() => {
+  const base = process.env.FRAMYO_CHAVE_SENHAS || process.env.DATABASE_URL || '';
+  return base ? Buffer.from(crypto.hkdfSync('sha256', base, 'frameplus', 'senhas-visiveis', 32)) : null;
+})();
+function selarSenha(senha) {
+  if (!chaveDasSenhas) return null;
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', chaveDasSenhas, iv);
+  const dados = Buffer.concat([c.update(String(senha), 'utf8'), c.final()]);
+  return [iv, c.getAuthTag(), dados].map((x) => x.toString('base64')).join('.');
+}
+function verSenha(u) {
+  if (!chaveDasSenhas || !u.senha_v) return null;
+  try {
+    const [iv, marca, dados] = String(u.senha_v).split('.').map((x) => Buffer.from(x, 'base64'));
+    const d = crypto.createDecipheriv('aes-256-gcm', chaveDasSenhas, iv); d.setAuthTag(marca);
+    return Buffer.concat([d.update(dados), d.final()]).toString('utf8');
+  } catch { return null; }
+}
+function definirSenha(u, senha) { u.senha = hashSenha(String(senha)); u.senha_v = selarSenha(senha); return u; }
+// Ao entrar, a senha já foi conferida: guarda a cópia de quem ainda não tem.
+function lembrarSenha(u, senha) { if (verSenha(u) !== String(senha)) u.senha_v = selarSenha(senha); }
 const limpaTexto = (s, n) => (typeof s === 'string' ? s.trim().slice(0, n) : '');
 // "@geovanna": letras, números, ponto, hífen e sublinhado; sempre minúsculo.
 const limpaApelido = (s) => limpaTexto(s, 40).replace(/^@+/, '').toLowerCase();
@@ -421,6 +447,7 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
     const apelido = limpaApelido((req.body || {}).usuario);
     const u = D().usuarios.find((x) => x.usuario === apelido);
     if (!u || u.ativo === false || !confereSenha((req.body || {}).senha || '', u.senha)) { errou(req.ip); throw falha(401, 'Usuário ou senha incorretos.'); }
+    lembrarSenha(u, req.body.senha);
     const token = abrirSessao(u);
     await loja.salvar();
     res.json({ token, usuario: usuarioPublico(u), config: D().config });
@@ -443,7 +470,7 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
     const { atual, nova } = req.body || {};
     if (!confereSenha(atual || '', req.usuario.senha)) throw falha(403, 'Senha atual incorreta.');
     if (String(nova || '').length < 6) throw falha(400, 'A senha nova precisa de pelo menos 6 caracteres.');
-    req.usuario.senha = hashSenha(String(nova));
+    definirSenha(req.usuario, nova);
     await loja.salvar();
     res.json({ ok: true });
   }));
@@ -458,7 +485,7 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
     if (!apelidoValido(usuario)) throw falha(400, 'Usuário: 2 a 40 letras minúsculas, números, ponto, hífen ou sublinhado.');
     if (D().usuarios.some((x) => x.usuario === usuario)) throw falha(409, `Já existe o usuário @${usuario}.`);
     if (String(b.senha || '').length < 6) throw falha(400, 'A senha precisa de pelo menos 6 caracteres.');
-    return { id: novoId('u_'), nome: limpaTexto(b.nome, 80) || usuario, usuario, senha: hashSenha(String(b.senha)),
+    return { id: novoId('u_'), nome: limpaTexto(b.nome, 80) || usuario, usuario, ...definirSenha({}, b.senha),
              admin: !!admin, marketing: !admin && b.papel === 'marketing', ativo: true, projetos: [],
              abas: Array.isArray(b.abas) ? limpaAbas(b.abas) : null, criado_em: agora() };
   }
@@ -530,7 +557,7 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
     }
     if (b.senha) {
       if (String(b.senha).length < 6) throw falha(400, 'A senha precisa de pelo menos 6 caracteres.');
-      u.senha = hashSenha(String(b.senha));
+      definirSenha(u, b.senha);
       for (const [k, s] of Object.entries(D().sessoes)) if (s.usuario_id === u.id) delete D().sessoes[k];
     }
     // Nunca deixa o Framyo sem nenhum admin ativo.
@@ -2105,7 +2132,7 @@ function roteador({ pool, dir, senhaDoConsoleConfere }) {
   // Tasks e histórico ficam no banco próprio do Tasky; identidade, senha,
   // sessão, nome, papel e equipe são os mesmos usuários do FramePlus.
   taskyApi = montarTasky({ r, loja: lojaTasky, lojaUsuarios: loja, autenticar, soAdmin,
-    envolve, falha, pessoa, google, confereSenha, hashSenha, novoId, abrirSessao, usuarioPublico, limiteDeLogin, errou });
+    envolve, falha, pessoa, google, confereSenha, definirSenha, lembrarSenha, verSenha, novoId, abrirSessao, usuarioPublico, limiteDeLogin, errou });
 
   // ── chat privado entre os usuários (arquivos no mesmo Google Drive) ─────────
   chatApi = montarChat({ r, loja, autenticar, envolve, falha, pessoa, agora, limpaTexto, google });

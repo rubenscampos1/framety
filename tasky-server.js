@@ -28,7 +28,7 @@ const slug = (v) => texto(v, 100).normalize('NFD').replace(/[\u0300-\u036f]/g, '
   .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const dataValida = (v) => !v || (/^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v + 'T00:00:00Z')));
 
-function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falha, pessoa, google, confereSenha, hashSenha, novoId, abrirSessao, usuarioPublico, limiteDeLogin, errou }) {
+function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falha, pessoa, google, confereSenha, definirSenha, lembrarSenha, verSenha, novoId, abrirSessao, usuarioPublico, limiteDeLogin, errou }) {
   const D = () => loja.dados;
   const U = () => lojaUsuarios.dados;
   const T = () => {
@@ -218,6 +218,20 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
     res.json({ token, usuario: membro(req.usuario) });
   });
 
+  function apelidoLivre(nome) {
+    const base = slug(nome).slice(0, 36) || 'usuario';
+    let usuario = base, n = 2;
+    const existe = (v) => U().usuarios.some((u) => u.usuario === v) || T().cadastros.some((c) => c.usuario === v);
+    while (existe(usuario)) usuario = `${base.slice(0, 36 - String(n).length)}-${n++}`;
+    return usuario;
+  }
+  // Fácil de ditar e de digitar, sorteada: "Nolipa4827".
+  function senhaNova() {
+    const letra = (s) => s[crypto.randomInt(s.length)];
+    const silabas = Array.from({ length: 3 }, () => letra('bcdfglmnprstv') + letra('aeiou')).join('');
+    return silabas[0].toUpperCase() + silabas.slice(1) + String(crypto.randomInt(10000)).padStart(4, '0');
+  }
+
   r.post('/tasky/cadastro', envolve(async (req, res) => {
     const nome = texto((req.body || {}).nome, 80);
     const senha = String((req.body || {}).senha || '');
@@ -226,11 +240,7 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
     const nomeNormalizado = nome.toLocaleLowerCase('pt-BR');
     if (U().usuarios.some((u) => u.nome.toLocaleLowerCase('pt-BR') === nomeNormalizado)) throw falha(409, 'Esse nome já possui uma conta.');
     if (T().cadastros.some((c) => c.nome.toLocaleLowerCase('pt-BR') === nomeNormalizado)) throw falha(409, 'Seu cadastro já está aguardando aprovação.');
-    let base = slug(nome).slice(0, 36) || 'usuario';
-    let usuario = base, n = 2;
-    const existe = (v) => U().usuarios.some((u) => u.usuario === v) || T().cadastros.some((c) => c.usuario === v);
-    while (existe(usuario)) usuario = `${base.slice(0, 36 - String(n).length)}-${n++}`;
-    T().cadastros.push({ id: novoId('cad_'), nome, usuario, senha: hashSenha(senha), criado_em: agora() });
+    T().cadastros.push({ id: novoId('cad_'), nome, usuario: apelidoLivre(nome), ...definirSenha({}, senha), criado_em: agora() });
     await loja.salvar();
     publicar('cadastro');
     res.json({ ok: true, mensagem: 'Cadastro enviado. Aguarde a aprovação de um administrador.' });
@@ -246,6 +256,7 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
       const pendente = T().cadastros.some((c) => c.nome.toLocaleLowerCase('pt-BR') === nome || c.usuario === nome.replace(/^@/, ''));
       throw falha(401, pendente ? 'Seu cadastro ainda aguarda aprovação.' : 'Nome ou senha incorretos.');
     }
+    lembrarSenha(u, senha);
     const token = abrirSessao(u);
     await lojaUsuarios.salvar();
     res.json({ token, usuario: membro(u) });
@@ -477,7 +488,7 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
     res.json({ times: T().times, tipos: T().tipos, usuarios: U().usuarios.filter((u) => u.ativo !== false).map(membro),
       tarefas: T().tarefas.filter((t) => !t.excluido_em).map((t) => publico(t, req.usuario, false)), raiz_id: T().raiz_id,
       raiz_url: `https://drive.google.com/drive/folders/${T().raiz_id}`,
-      cadastros: T().cadastros.map(({ senha, ...c }) => c) });
+      cadastros: T().cadastros.map(({ senha, senha_v, ...c }) => c) });
   }));
   r.post('/tasky/admin/cadastros/:id/aprovar', autenticar, soAdmin, envolve(async (req, res) => {
     const i = T().cadastros.findIndex((c) => c.id === req.params.id);
@@ -486,7 +497,7 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
     const equipe = texto((req.body || {}).equipe, 80);
     if (!timePorId(equipe)) throw falha(400, 'Escolha o time da pessoa.');
     if (U().usuarios.some((u) => u.usuario === c.usuario || u.nome.toLocaleLowerCase('pt-BR') === c.nome.toLocaleLowerCase('pt-BR'))) throw falha(409, 'Já existe uma conta com esse nome.');
-    const u = { id: novoId('u_'), nome: c.nome, usuario: c.usuario, senha: c.senha, admin: false, marketing: false,
+    const u = { id: novoId('u_'), nome: c.nome, usuario: c.usuario, senha: c.senha, senha_v: c.senha_v || null, admin: false, marketing: false,
       ativo: true, equipe, projetos: [], criado_em: agora() };
     U().usuarios.push(u); T().cadastros.splice(i, 1);
     try { await Promise.all([lojaUsuarios.salvar(), loja.salvar()]); } catch (e) {     // não gravou: volta a ficar pendente
@@ -500,6 +511,39 @@ function montarTasky({ r, loja, lojaUsuarios, autenticar, soAdmin, envolve, falh
     const i = T().cadastros.findIndex((c) => c.id === req.params.id);
     if (i < 0) throw falha(404, 'Cadastro não encontrado.');
     T().cadastros.splice(i, 1); await loja.salvar(); publicar('cadastro_recusado'); res.json({ ok: true });
+  }));
+  // Dados de entrada: só saem daqui quando um administrador abre a janela.
+  const acesso = (u) => ({ id: u.id, nome: u.nome, usuario: u.usuario, equipe: u.equipe || null, admin: !!u.admin, senha: verSenha(u) });
+  r.get('/tasky/admin/acessos', autenticar, soAdmin, envolve(async (req, res) => {
+    const id = texto(req.query.usuario, 80), equipe = texto(req.query.equipe, 80);
+    if (!id && !equipe) throw falha(400, 'Escolha uma pessoa ou um time.');
+    res.json({ acessos: U().usuarios.filter((u) => u.ativo !== false && (id ? u.id === id : u.equipe === equipe))
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt')).map(acesso) });
+  }));
+  r.post('/tasky/admin/usuarios', autenticar, soAdmin, envolve(async (req, res) => {
+    const b = req.body || {}, nome = texto(b.nome, 80), equipe = texto(b.equipe, 80), senha = String(b.senha || '') || senhaNova();
+    if (nome.length < 2) throw falha(400, 'Informe o nome da pessoa.');
+    if (!timePorId(equipe)) throw falha(400, 'Escolha o time da pessoa.');
+    if (senha.length < 6) throw falha(400, 'A senha precisa de pelo menos 6 caracteres.');
+    const igual = (x) => x.nome.toLocaleLowerCase('pt-BR') === nome.toLocaleLowerCase('pt-BR');
+    if (U().usuarios.some(igual)) throw falha(409, 'Já existe uma conta com esse nome.');
+    if (T().cadastros.some(igual)) throw falha(409, 'Essa pessoa já pediu acesso. Aprove em Cadastros pendentes.');
+    const u = { id: novoId('u_'), nome, usuario: apelidoLivre(nome), ...definirSenha({}, senha), admin: false, marketing: false,
+      ativo: true, equipe, projetos: [], criado_em: agora() };
+    U().usuarios.push(u);
+    try { await lojaUsuarios.salvar(); } catch (e) { U().usuarios.splice(U().usuarios.indexOf(u), 1); throw e; }
+    publicar('usuarios'); res.json({ usuario: membro(u), acesso: acesso(u) });
+  }));
+  // Sem senha no pedido, sorteia uma. A pessoa entra de novo no Tasky e no FramePlus.
+  r.post('/tasky/admin/usuarios/:id/senha', autenticar, soAdmin, envolve(async (req, res) => {
+    const u = usuarioPorId(req.params.id); if (!u) throw falha(404, 'Usuário não encontrado.');
+    const senha = String((req.body || {}).senha || '') || senhaNova();
+    if (senha.length < 6) throw falha(400, 'A senha precisa de pelo menos 6 caracteres.');
+    const antes = { senha: u.senha, senha_v: u.senha_v }, sessoes = U().sessoes, fora = {};
+    definirSenha(u, senha);
+    for (const [k, s] of Object.entries(sessoes)) if (s.usuario_id === u.id && k !== req.tokenHash) { fora[k] = s; delete sessoes[k]; }
+    try { await lojaUsuarios.salvar(); } catch (e) { Object.assign(u, antes); Object.assign(sessoes, fora); throw e; }
+    res.json({ acesso: acesso(u) });
   }));
   r.put('/tasky/admin/usuarios/:id', autenticar, soAdmin, envolve(async (req, res) => {
     const u = usuarioPorId(req.params.id); if (!u) throw falha(404, 'Usuário não encontrado.');

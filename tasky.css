@@ -1018,3 +1018,21 @@ body,.main{background:#07090c}
 @media(max-width:560px){.tv-entrada .tv-topo,.tv-entrada .tv-corpo,.tv-entrada .tv-canhoto{padding-inline:24px}}
 @media(max-height:640px){.entrada{padding:10px}.tv-entrada .tv-topo{padding-block:20px 14px}.tv-entrada h1{font-size:64px;margin-top:10px}.tv-entrada .tv-corpo{gap:9px;padding-block:14px}.tv.tv-entrada input{height:42px}.tv-entrada .tv-canhoto{padding-block:13px 22px}}
 @media(prefers-reduced-motion:reduce){.tv-entrada .tv-canhoto{transition:none}}
+/* logins no painel de administração */
+.members-settings .settings-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.acoes-membros{display:flex;flex:none;gap:8px}
+.acoes-membros .btn,.member-admin-row .btn{white-space:nowrap}
+.member-admin-row{grid-template-columns:36px minmax(90px,1fr) 120px 78px auto 88px}
+.tv.tv-acesso{width:min(520px,100%);height:auto;max-height:min(86vh,780px)}
+.tv-acesso .tv-corpo{display:grid;align-content:start;gap:14px;overflow:auto}
+.tv .dica{display:block;margin-top:6px;color:var(--suave);font-size:12.5px;line-height:1.4}
+.acessos{display:grid;gap:8px}
+.acesso{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 12px;padding:11px 12px 11px 14px;border:1px solid var(--risco);border-radius:8px;color:var(--lapis);background:#f3f0e7}
+.acesso>strong{font-size:15px}
+.acesso dl{display:grid;grid-column:1;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;margin:0;font-size:14px}
+.acesso dt{color:var(--suave)}
+.acesso dd{margin:0;font-family:"JetBrains Mono",monospace;overflow-wrap:anywhere;user-select:all}
+.acesso dd em{font-family:inherit;font-size:12px;font-style:normal;color:var(--suave);user-select:none}
+.acesso-acoes{display:flex;grid-column:2;grid-row:1/3;gap:6px}
+@media(max-width:760px){.members-settings .settings-head{flex-direction:column}.member-admin-row{grid-template-columns:34px minmax(0,1fr) auto}.member-admin-row select{grid-column:2/-1}.acesso{grid-template-columns:1fr}.acesso-acoes{grid-column:1;grid-row:auto}}
+.acesso-acoes .btn.leve{color:var(--lapis);background:transparent;border:1.5px solid var(--risco)}
