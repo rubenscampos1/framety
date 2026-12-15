@@ -15,7 +15,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { Readable } = require('stream');
+const { Readable, pipeline } = require('stream');
 
 const DRIVE = process.env.FRAMYO_TESTE_GOOGLE_DRIVE || 'https://www.googleapis.com/drive/v3';
 const ENVIO = process.env.FRAMYO_TESTE_GOOGLE_UPLOAD || 'https://www.googleapis.com/upload/drive/v3';
@@ -61,8 +61,9 @@ function montarChat({ r, loja, autenticar, envolve, falha, pessoa, agora, limpaT
   const quem = (a) => (a.grupo ? grupoPublico(a.grupo) : pessoa(a.id));
 
   // ── arquivos: endereços assinados para baixar/ver ───────────────────────────
-  const SEGREDO = crypto.randomBytes(32);
-  const assinatura = (msg, tipo, exp) => crypto.createHmac('sha256', SEGREDO).update(`${msg}|${tipo}|${exp}`).digest('hex').slice(0, 32);
+  // Guardada no banco: publicar ou reiniciar o servidor não invalida as fotos de quem está com o chat aberto.
+  const segredo = () => D().segredo_links || (D().segredo_links = crypto.randomBytes(32).toString('hex'));
+  const assinatura = (msg, tipo, exp) => crypto.createHmac('sha256', segredo()).update(`${msg}|${tipo}|${exp}`).digest('hex').slice(0, 32);
   const link = (msg, tipo) => {
     const exp = Math.floor(Date.now() / 1000) + 6 * 3600;
     return `/api/framyo/chat/arquivo/${encodeURIComponent(msg)}?tipo=${tipo}&exp=${exp}&sig=${assinatura(msg, tipo, exp)}`;
@@ -121,6 +122,9 @@ function montarChat({ r, loja, autenticar, envolve, falha, pessoa, agora, limpaT
     return m;
   }
 
+  // Não gravou: sai exatamente esta mensagem (outra pode ter chegado depois dela).
+  const tirar = (k, m) => { const l = (conv(k) || { msgs: [] }).msgs, i = l.indexOf(m); if (i >= 0) l.splice(i, 1); };
+
   // ── conversas ───────────────────────────────────────────────────────────────
   r.get('/chat', autenticar, (req, res) => {
     const eu = req.usuario.id;
@@ -162,7 +166,7 @@ function montarChat({ r, loja, autenticar, envolve, falha, pessoa, agora, limpaT
     const comentario = lerComentario((req.body || {}).comentario);
     if (!texto && !comentario) throw falha(400, 'Escreva a mensagem.');
     const m = gravar(req.usuario.id, a, texto, null, comentario, (req.body || {}).resposta_a);
-    try { await loja.salvar(); } catch (e) { conv(a.k).msgs.pop(); throw e; }
+    try { await loja.salvar(); } catch (e) { tirar(a.k, m); throw e; }
     res.json({ mensagem: publica(m) });
   }));
 
@@ -210,7 +214,7 @@ function montarChat({ r, loja, autenticar, envolve, falha, pessoa, agora, limpaT
     const m = gravar(req.usuario.id, a, limpaTexto(b.texto, MAX_TEXTO),
                      { drive_id: f.id, nome: f.name, tamanho: Number(f.size) || 0, tipo: f.mimeType || 'application/octet-stream' },
                      null, b.resposta_a);
-    try { await loja.salvar(); } catch (e) { conv(a.k).msgs.pop(); throw e; }
+    try { await loja.salvar(); } catch (e) { tirar(a.k, m); throw e; }
     res.json({ mensagem: publica(m) });
   }));
 
@@ -243,7 +247,7 @@ function montarChat({ r, loja, autenticar, envolve, falha, pessoa, agora, limpaT
       for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges']) { const v = r2.headers.get(k); if (v) res.set(k, v); }
       res.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(m.arquivo.nome)}`);
     }
-    Readable.fromWeb(r2.body).on('error', () => res.destroy()).pipe(res);
+    pipeline(Readable.fromWeb(r2.body), res, () => {});            // fechou no meio: encerra também o download do Drive
   }));
 
   // ── grupos ──────────────────────────────────────────────────────────────────

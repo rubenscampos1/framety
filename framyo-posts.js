@@ -173,8 +173,9 @@ function montarPosts({ r, loja, autenticar, soAdmin, envolve, falha, pessoa, pag
   // válido por 6 h, que busca no Drive com a conta conectada e repassa (o
   // vídeo com Range, para dar play e avançar). Endereço relativo: o programa
   // completa com o servidor que ele usa.
-  const SEGREDO_MIDIA = crypto.randomBytes(32);
-  const assinatura = (post, arq, tipo, exp) => crypto.createHmac('sha256', SEGREDO_MIDIA).update(`${post}|${arq}|${tipo}|${exp}`).digest('hex').slice(0, 32);
+  // Guardada no banco (a mesma do chat): reiniciar o servidor não invalida as prévias abertas.
+  const segredoMidia = () => D().segredo_links || (D().segredo_links = crypto.randomBytes(32).toString('hex'));
+  const assinatura = (post, arq, tipo, exp) => crypto.createHmac('sha256', segredoMidia()).update(`${post}|${arq}|${tipo}|${exp}`).digest('hex').slice(0, 32);
   function linkMidia(post, arq, tipo) {
     const exp = Math.floor(Date.now() / 1000) + 6 * 3600;
     return `/api/framyo/posts/${encodeURIComponent(post)}/midia/${encodeURIComponent(arq)}?tipo=${tipo}&exp=${exp}&sig=${assinatura(post, arq, tipo, exp)}`;
@@ -212,8 +213,8 @@ function montarPosts({ r, loja, autenticar, soAdmin, envolve, falha, pessoa, pag
       if (!r2.headers.get('content-type') && a.tipo) res.set('Content-Type', a.tipo);
       res.set('Cache-Control', 'private, max-age=600');
     }
-    const { Readable } = require('stream');
-    Readable.fromWeb(r2.body).on('error', () => res.destroy()).pipe(res);
+    const { Readable, pipeline } = require('stream');
+    pipeline(Readable.fromWeb(r2.body), res, () => {});            // fechou no meio: encerra também o download do Drive
   }));
 
   function publico(p) {
@@ -253,7 +254,9 @@ function montarPosts({ r, loja, autenticar, soAdmin, envolve, falha, pessoa, pag
   }
   const verificando = new Map();
   async function conferir(p, idadeMax) {
-    if (!p.drive_id || !g.pronto()) return;
+    if (!g.pronto()) return;
+    if (p.drive_erro) await pasta(p);              // a falha anterior pode ter sido passageira: tenta de novo e limpa o aviso
+    if (!p.drive_id) return;
     if (p.verificado_em && Date.now() - Date.parse(p.verificado_em) < idadeMax) return;
     if (!verificando.has(p.id)) {
       verificando.set(p.id, g.arquivos(p).then((lista) => {
