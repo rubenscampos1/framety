@@ -958,7 +958,7 @@ const SBGaveta = ({ titulo, sub = "", onFechar, className = "", children }) => {
   );
 };
 
-const SBCelTopo = ({ sb, onVoltar = null, estado = null, onMenu }) => {
+const SBCelTopo = ({ sb, onVoltar = null, estado = null, acao = null, onMenu }) => {
   const st = SB_STATUS[sb.status] || SB_STATUS.v1;
   return (
     <header className="sb-cel-topo">
@@ -969,7 +969,7 @@ const SBCelTopo = ({ sb, onVoltar = null, estado = null, onMenu }) => {
         <b>{sb.cliente || "Storyboard"}</b>
         <span>{estado || [sb.produto, sb.projeto].filter(Boolean).join(" · ") || "sem projeto"}</span>
       </div>
-      <span className={`sb-cel-st ${st.tone}`} title={st.label}>{sb.status === "aprovado" ? "Aprovado" : `Em revisão · ${st.short}`}</span>
+      {acao || <span className={`sb-cel-st ${st.tone}`} title={st.label}>{sb.status === "aprovado" ? "Aprovado" : `Em revisão · ${st.short}`}</span>}
       <button type="button" className="sb-cel-ic" onClick={onMenu} aria-label="Mais opções"><Icon name="menu" size={20} /></button>
     </header>
   );
@@ -991,8 +991,42 @@ const SBMenuPdf = ({ onBaixar, disabled }) => (
    piso de largura evita confundir com o celular em pé de teclado aberto. */
 const SB_DEITADO_MQ = "(min-width:521px) and (max-height:520px)";
 
+/* Comentários sempre à mostra embaixo da cartela, com o campo já pronto. */
+const SBCelComentarios = ({ lista, campo, total, pageId, nome }) => {
+  const rol = React.useRef(null);
+  const txt = React.useRef(null);
+  const antes = React.useRef({ pageId, total });
+  React.useEffect(() => {
+    const a = antes.current;
+    antes.current = { pageId, total };
+    if (a.pageId !== pageId) rol.current.scrollTop = 0;
+    else if (total > a.total) rol.current.scrollTop = rol.current.scrollHeight;   // mostra o que acabou de entrar
+  }, [pageId, total]);
+  const valor = campo ? campo.valor : "";
+  React.useLayoutEffect(() => {
+    const el = txt.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(112, el.scrollHeight + 2) + "px";
+  }, [valor, pageId]);
+  return (
+    <React.Fragment>
+      <div className="sb-vis-cmts" ref={rol}>{lista}</div>
+      {campo && (
+        <form className="sb-vis-campo" onSubmit={(e) => { e.preventDefault(); campo.enviar(); }}>
+          <textarea ref={txt} rows={1} value={valor} aria-label={`Comentar: ${nome}`}
+            placeholder="Escreva seu comentário…" onChange={(e) => campo.mudar(e.target.value)} />
+          {/* segura o foco: sem isto o teclado fechava e o botão fugia do dedo */}
+          <button type="submit" aria-label="Enviar comentário" disabled={!valor.trim()} onMouseDown={(e) => e.preventDefault()}><Icon name="send" size={19} /></button>
+        </form>
+      )}
+    </React.Fragment>
+  );
+};
+
 /* O visor de cartelas. `cel` vem de quem monta a tela:
-     topo        cabeçalho
+     topo(acao)  cabeçalho; `acao` é um botão desta tela
+     lista       comentários da cartela atual; campo: { valor, mudar, enviar }
      dados       campos do projeto (edição), mostrados junto da capa
      principal   botão de destaque da barra
      onComentar  abre a gaveta de comentários da página atual                  */
@@ -1016,6 +1050,23 @@ const SBVisor = ({ sb, editable, current, setCurrent, cel, viewVersion, onPickVe
   /* Ampliar gira a cartela para usar o comprimento do aparelho. Com ele já
      deitado não há o que girar. */
   const girado = ampliado && !deitado && !editable;
+  const empe = !editable && !deitado && !girado;
+
+  /* Teclado aberto: a tela encolhe até ele e só ficam a cartela, os comentários
+     e o campo — dá para escrever olhando a cena. */
+  const [teclado, setTeclado] = React.useState(null);
+  React.useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv || !empe) return;
+    let cheia = vv.height * vv.scale;
+    const ver = () => {
+      const h = vv.height * vv.scale;
+      cheia = Math.max(cheia, h);
+      setTeclado(vv.scale < 1.05 && cheia - h > 140 ? { h: Math.round(vv.height), y: Math.round(vv.offsetTop) } : null);
+    };
+    vv.addEventListener("resize", ver); vv.addEventListener("scroll", ver);
+    return () => { vv.removeEventListener("resize", ver); vv.removeEventListener("scroll", ver); setTeclado(null); };
+  }, [empe]);
 
   React.useEffect(() => {
     const mq = window.matchMedia(SB_DEITADO_MQ);
@@ -1039,14 +1090,14 @@ const SBVisor = ({ sb, editable, current, setCurrent, cel, viewVersion, onPickVe
         const c = getComputedStyle(el);
         w = el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - 2 * (girado ? 72 : 116);
         h = el.clientHeight - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom);
-      } else { w = palco.current.clientWidth; h = palco.current.clientHeight; }
+      } else { w = palco.current.clientWidth; h = el.clientHeight * 0.56; }   // o resto é dos comentários
       setEscala(Math.max(0.1, Math.min(w / SB_PAGE_W, h / SB_PAGE_H)));
     };
     medir();
     const ro = new ResizeObserver(medir);
     ro.observe(el); ro.observe(palco.current);
     return () => ro.disconnect();
-  }, [editable, deitado, girado]);
+  }, [editable, deitado, girado, !!teclado]);
 
   React.useEffect(() => {
     if (!apagar) return;
@@ -1100,13 +1151,15 @@ const SBVisor = ({ sb, editable, current, setCurrent, cel, viewVersion, onPickVe
   const fixa = current < SB_LOCKED_HEAD || page.type === "end";
 
   return (
-    <div className={`sb-cel sb-vis ${editable ? "editando" : deitado || girado ? "deitado" : "empe"} ${girado ? "girado" : ""} ${zoom ? "zoom" : ""}`}
-      ref={ref} style={{ "--px": 1 / escala, "--cartela": `${Math.round(SB_PAGE_W * escala)}px` }}>
-      {cel.topo}
+    <div className={`sb-cel sb-vis ${editable ? "editando" : empe ? "empe" : "deitado"} ${teclado ? "teclado" : ""} ${girado ? "girado" : ""} ${zoom ? "zoom" : ""}`}
+      ref={ref} style={{ "--px": 1 / escala, "--cartela": `${Math.round(SB_PAGE_W * escala)}px`, ...(teclado ? { height: teclado.h, top: teclado.y } : {}) }}>
+      {cel.topo(empe && (
+        <button type="button" className="sb-cel-ic" onClick={() => setAmpliado(true)} aria-label="Ampliar a cartela"><Icon name="fullscreen" size={20} /></button>
+      ))}
       {editable && page.type === "cover" && cel.dados}
 
       <div className="sb-vis-palco" ref={palco} {...toques}
-        style={editable ? { height: Math.round(SB_PAGE_H * escala) } : undefined}>
+        style={editable || empe ? { height: Math.round(SB_PAGE_H * escala) } : undefined}>
         <div className="sb-vis-trilho" ref={trilho} style={{ transform: posicao }}>
           {pages.map((p, i) => (
             <div className="sb-vis-slide" key={p.id} data-sb-item={i} aria-hidden={i !== current} inert={i === current ? undefined : ""}>
@@ -1141,16 +1194,15 @@ const SBVisor = ({ sb, editable, current, setCurrent, cel, viewVersion, onPickVe
             </div>
           );
         })()}
-        {!girado && (
+        {!girado && !empe && (!editable || !!nCmt) && (
           <button type="button" className={`sb-vis-bt ${nCmt ? "tem" : ""}`} onClick={cel.onComentar}>
             {nCmt ? `${nCmt} ${nCmt === 1 ? "comentário" : "comentários"}` : cel.comenta ? "Comentar" : "Comentários"}
           </button>
         )}
-        {!girado && !deitado && !editable && (
-          <button type="button" className="sb-vis-bt" aria-label="Ampliar a cartela"
-            onClick={() => setAmpliado(true)}><Icon name="fullscreen" size={17} />{!(versoes.length > 1 || par) && " Ampliar"}</button>
-        )}
       </div>
+
+      {empe && <SBCelComentarios lista={cel.lista} campo={viewVersion == null ? cel.campo : null}
+        total={nCmt} pageId={page.id} nome={sbNomePagina(pages, page).toLowerCase()} />}
 
       {editable && (
         <div className="sb-vis-ficha">
@@ -2950,7 +3002,8 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
   const fecharFolha = () => setFolha(null);
   const cel = !celular ? null : {
     onComentar: () => setFolha("comentarios"),
-    topo: <SBCelTopo sb={sb} onVoltar={onBack} onMenu={() => setFolha("menu")}
+    lista: painelComentarios(null),
+    topo: (acao) => <SBCelTopo sb={sb} acao={acao} onVoltar={onBack} onMenu={() => setFolha("menu")}
       estado={!editing ? null : enviando ? "Enviando a imagem…" : dirty ? "Salvando…" : "Editando · tudo salvo"} />,
     dados: (
       <div className="sb-cel-dados">
@@ -3441,24 +3494,33 @@ const StoryboardSharePage = () => {
   const docNote = sbRoundsNote(sb.version || 1, "este storyboard");
   const semRodadas = sbRoundsLeft(sb.version || 1) <= 0;
 
-  const painelComentarios = (acoes) => (
+  const painelComentarios = (acoes, comCampo = true) => (
     <SBComments pageNo={current + 1} total={sb.pages.length} comments={shownComments} viewVersion={verView}
-      canComment={!approved} draft={page ? (draft[page.id] || "") : ""}
+      canComment={!approved && comCampo} draft={page ? (draft[page.id] || "") : ""}
       setDraft={(t) => page && setDraft((d) => ({ ...d, [page.id]: t }))}
       onSend={() => page && tryComment(page.id)}
       onRemove={removeComment}
       contexto={sbPageRoundsNote(page)}
-      pendingNote={pending.length ? `${pending.length} comentário(s) ainda não enviado(s)` : ""}
+      pendingNote={!pending.length ? "" : celular
+        ? `${pending.length === 1 ? "1 comentário ainda não foi" : pending.length + " comentários ainda não foram"} para a produção. Quando terminar, toque em Enviar revisão.`
+        : `${pending.length} comentário(s) ainda não enviado(s)`}
       acoes={acoes} />
   );
   const fecharFolha = () => setFolha(null);
   const pedirAprovacao = () => (ident?.name ? setAskApprove("deck") : setAskFor({ kind: "approve", escopo: "deck" }));
   const cel = !celular ? null : {
     comenta: !approved, onComentar: () => setFolha("comentarios"),
-    topo: <SBCelTopo sb={sb} onMenu={() => setFolha("menu")} />,
+    topo: (acao) => <SBCelTopo sb={sb} acao={acao} onMenu={() => setFolha("menu")} />,
+    lista: painelComentarios(null, false),
+    campo: approved ? null : {
+      valor: page ? (draft[page.id] || "") : "",
+      mudar: (t) => page && setDraft((d) => ({ ...d, [page.id]: t })),
+      enviar: () => page && tryComment(page.id),
+    },
     principal: approved
       ? <span className="sb-cel-ok"><Icon name="check" size={17} /> Aprovado</span>
-      : <button type="button" className="sb-cel-go" onClick={() => setFolha("concluir")}>Concluir revisão{!!pending.length && <i>{pending.length}</i>}</button>,
+      : <button type="button" className="sb-cel-go" onClick={() => setFolha("concluir")}>
+          {pending.length && !semRodadas ? <React.Fragment>Enviar revisão<i>{pending.length}</i></React.Fragment> : <React.Fragment><Icon name="check" size={17} /> Aprovar</React.Fragment>}</button>,
   };
 
   return (
@@ -4436,8 +4498,22 @@ body.sb-appmode .admin-topbar{ display:none; }
 /* o visor */
 .sb-vis{ --sb-barra:calc(66px + env(safe-area-inset-bottom,0px)); }
 .sb-vis.empe{ height:100vh; height:100dvh; overflow:hidden; display:grid; grid-template-columns:72px minmax(0,1fr) 72px;
-  grid-template-rows:auto minmax(0,1fr) auto auto auto;
-  grid-template-areas:"topo topo topo" "palco palco palco" "ant pos prox" "acoes acoes acoes" "barra barra barra"; }
+  grid-template-rows:auto auto auto auto minmax(0,1fr) auto auto;
+  grid-template-areas:"topo topo topo" "palco palco palco" "ant pos prox" "acoes acoes acoes" "cmts cmts cmts" "campo campo campo" "barra barra barra"; }
+.sb-vis.empe .sb-vis-seta{ height:44px; }
+.sb-vis.empe .sb-vis-pos{ padding:8px 0; }
+.sb-vis.empe .sb-vis-acoes:empty{ display:none; }
+/* teclado aberto: só cartela, comentários e campo */
+.sb-vis.teclado{ position:fixed; left:0; right:0; z-index:80; background:#08080a; }
+.sb-vis.teclado > .sb-cel-topo, .sb-vis.teclado > .sb-vis-seta, .sb-vis.teclado > .sb-vis-pos, .sb-vis.teclado > .sb-vis-acoes, .sb-vis.teclado > .sb-cel-barra{ display:none; }
+
+.sb-vis-cmts{ grid-area:cmts; overflow-y:auto; overscroll-behavior:contain; padding:4px 16px 10px; }
+.sb-vis-campo{ grid-area:campo; display:flex; align-items:flex-end; gap:8px; padding:8px 12px 10px; }
+.sb-vis-campo textarea{ flex:1; min-width:0; min-height:48px; max-height:112px; padding:13px 14px; border-radius:14px; border:1px solid rgba(255,255,255,.24); background:rgba(255,255,255,.08); color:#f2f2f4; font-family:inherit; font-size:16px; line-height:1.3; resize:none; }
+.sb-vis-campo textarea::placeholder{ color:#a3a3ae; }
+.sb-vis-campo textarea:focus{ outline:none; border-color:var(--accent,#2E86C1); }
+.sb-vis-campo button{ width:48px; height:48px; flex:none; display:flex; align-items:center; justify-content:center; border:none; border-radius:14px; background:var(--accent,#2E86C1); color:#fff; cursor:pointer; }
+.sb-vis-campo button:disabled{ background:rgba(255,255,255,.09); color:#8f8f9b; }
 .sb-vis > .sb-cel-topo{ grid-area:topo; }
 .sb-vis-palco{ grid-area:palco; position:relative; overflow:hidden; touch-action:pan-y pinch-zoom; }
 .sb-vis.zoom .sb-vis-palco, .sb-vis.zoom .sb-cmp.slider{ touch-action:auto; }
@@ -4654,22 +4730,32 @@ body.sb-appmode .admin-topbar{ display:none; }
 /* comentários dentro da gaveta */
 .sb-gav.alta{ min-height:60vh; }
 .sb-gav.alta .sb-gav-corpo{ display:flex; flex-direction:column; }
-.sb-gav .sb-side{ flex:1; height:auto; min-height:0; padding:0; gap:14px; border:none; border-radius:0; background:none; overflow:visible; }
-.sb-gav .sb-side-head{ display:none; }
-.sb-gav .sb-side-body{ flex:1 0 auto; overflow:visible; gap:10px; }
-.sb-gav .sb-side-empty{ font-size:15px; margin:10px 0; }
-.sb-gav .sb-cmt{ padding:14px; border-radius:14px; font-size:15.5px; }
-.sb-gav .sb-cmt-who b{ font-size:14.5px; }
-.sb-gav .sb-cmt-co{ font-size:12.5px; }
-.sb-gav .sb-cmt-co, .sb-gav .sb-cmt-foot time, .sb-gav .sb-cmt-del, .sb-gav .sb-rot-cmt-pe{ color:#a9a9b4; }
-.sb-gav .sb-cmt-ver{ display:none; }
-.sb-gav .sb-cmt-foot{ border-top:none; padding-top:0; flex-wrap:wrap; }
-.sb-gav .sb-cmt-foot time, .sb-gav .sb-cmt-tag, .sb-gav .sb-side-pending{ font-family:inherit; font-size:12.5px; letter-spacing:0; text-transform:none; }
-.sb-gav .sb-cmt-del{ font-size:13.5px; min-height:36px; padding:0 4px; }
-.sb-gav .sb-side-pending{ background:none; border:none; padding:0; text-align:left; }
-.sb-gav .sb-cmt-new{ position:sticky; bottom:calc(-20px - env(safe-area-inset-bottom,0px)); margin:0 -20px calc(-20px - env(safe-area-inset-bottom,0px)); padding:12px 20px calc(16px + env(safe-area-inset-bottom,0px)); background:#1a1a20; gap:10px; }
+:is(.sb-gav,.sb-vis-cmts) .sb-side{ flex:1; height:auto; min-height:0; padding:0; gap:14px; border:none; border-radius:0; background:none; overflow:visible; }
+:is(.sb-gav,.sb-vis-cmts) .sb-side-head{ display:none; }
+:is(.sb-gav,.sb-vis-cmts) .sb-side-body{ flex:1 0 auto; overflow:visible; gap:10px; }
+:is(.sb-gav,.sb-vis-cmts) .sb-side-empty{ font-size:15px; margin:10px 0; }
+:is(.sb-gav,.sb-vis-cmts) .sb-cmt{ padding:14px; border-radius:14px; font-size:15.5px; }
+:is(.sb-gav,.sb-vis-cmts) .sb-cmt-who b{ font-size:14.5px; }
+:is(.sb-gav,.sb-vis-cmts) .sb-cmt-co{ font-size:12.5px; }
+:is(.sb-gav,.sb-vis-cmts) .sb-cmt-co, :is(.sb-gav,.sb-vis-cmts) .sb-cmt-foot time, :is(.sb-gav,.sb-vis-cmts) .sb-cmt-del, .sb-gav .sb-rot-cmt-pe{ color:#a9a9b4; }
+:is(.sb-gav,.sb-vis-cmts) .sb-cmt-ver{ display:none; }
+:is(.sb-gav,.sb-vis-cmts) .sb-cmt-foot{ border-top:none; padding-top:0; flex-wrap:wrap; }
+:is(.sb-gav,.sb-vis-cmts) .sb-cmt-foot time, :is(.sb-gav,.sb-vis-cmts) .sb-cmt-tag, :is(.sb-gav,.sb-vis-cmts) .sb-side-pending{ font-family:inherit; font-size:12.5px; letter-spacing:0; text-transform:none; }
+:is(.sb-gav,.sb-vis-cmts) .sb-cmt-del{ font-size:13.5px; min-height:36px; padding:0 4px; }
+:is(.sb-gav,.sb-vis-cmts) .sb-side-pending{ background:none; border:none; padding:0; text-align:left; }
+:is(.sb-gav,.sb-vis-cmts) .sb-cmt-new{ position:sticky; bottom:calc(-20px - env(safe-area-inset-bottom,0px)); margin:0 -20px calc(-20px - env(safe-area-inset-bottom,0px)); padding:12px 20px calc(16px + env(safe-area-inset-bottom,0px)); background:#1a1a20; gap:10px; }
 .sb-gav textarea{ font-size:16px; min-height:78px; padding:12px 14px; border-radius:13px; resize:none; }
-.sb-gav .sb-cmt-new .sb-ghostbtn, .sb-gav .sb-rot-side-novo .sb-ghostbtn{ align-self:stretch; justify-content:center; min-height:48px; border:none; border-radius:13px; background:var(--accent,#2E86C1); color:#fff; font-size:15.5px; font-weight:700; }
+:is(.sb-gav,.sb-vis-cmts) .sb-cmt-new .sb-ghostbtn, .sb-gav .sb-rot-side-novo .sb-ghostbtn{ align-self:stretch; justify-content:center; min-height:48px; border:none; border-radius:13px; background:var(--accent,#2E86C1); color:#fff; font-size:15.5px; font-weight:700; }
+
+/* na tela, a lista é mais enxuta que na gaveta: quem disse, o quê, quando */
+.sb-vis-cmts .sb-side-empty{ margin:6px 0; font-size:14.5px; color:#a3a3ae; }
+.sb-vis-cmts .sb-cmt{ padding:10px 12px; font-size:15px; }
+.sb-vis-cmts .sb-cmt-av{ display:none; }
+.sb-vis-cmts .sb-cmt-who{ margin-bottom:3px; }
+.sb-vis-cmts .sb-cmt-who div{ display:flex; align-items:baseline; gap:6px; }
+.sb-vis-cmts .sb-cmt-foot{ margin-top:2px; }
+.sb-vis-cmts .sb-side-pending{ font-size:13px; line-height:1.45; }
+.sb-vis-cmts .sb-side-note{ font-size:14px; border:none; padding:0; }
 
 /* casca: a tela rola inteira, sem altura presa */
 @media (max-width:760px), (max-height:520px){
