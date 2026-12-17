@@ -600,6 +600,7 @@ const SBCompare = ({ um, dois, pilha, sceneNo, ativa }) => {
   const ref = React.useRef(null);
   const [pos, setPos] = React.useState(50);         // 0 = só a imagem 2; 100 = só a 1
   const arrastando = React.useRef(false);
+  const toque = React.useRef(null);
 
   /* Abre sempre no meio: com metade de cada uma à vista, fica claro de cara que
      é uma comparação. As páginas ficam todas montadas, então é preciso voltar ao
@@ -609,20 +610,35 @@ const SBCompare = ({ um, dois, pilha, sceneNo, ativa }) => {
   const ir = (v) => setPos(Math.min(100, Math.max(0, v)));
   /* getBoundingClientRect já vem com a escala da folha, e aqui só interessa a
      proporção — funciona igual em qualquer tamanho de tela. */
+  const girada = () => !!ref.current.closest(".girado");    // cartela ampliada no celular em pé
   const mover = (e) => {
     const r = ref.current.getBoundingClientRect();
-    if (r.width) ir(((e.clientX - r.left) / r.width) * 100);
+    if (!r.width) return;
+    ir(100 * (girada() ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width));
   };
+  const prender = (e) => {
+    arrastando.current = true;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* ponteiro já solto */ }
+    mover(e);
+  };
+  /* No mouse, clicar já leva o slider. No toque espera o dedo andar para o lado:
+     quem só está rolando a tela passa por cima da imagem sem mexer nela. */
+  const soltar = () => { arrastando.current = false; toque.current = null; };
   const gestos = pilha ? {} : {
     onPointerDown: (e) => {
       if (e.button) return;
-      arrastando.current = true;
-      try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* ponteiro já solto */ }
-      mover(e);
+      if (e.pointerType === "touch" && !e.target.closest(".sb-cmp-pega")) toque.current = { x: e.clientX, y: e.clientY };
+      else prender(e);
     },
-    onPointerMove: (e) => { if (arrastando.current) mover(e); },
-    onPointerUp: () => { arrastando.current = false; },
-    onPointerCancel: () => { arrastando.current = false; },
+    onPointerMove: (e) => {
+      if (arrastando.current) return mover(e);
+      const t = toque.current;
+      if (!t) return;
+      const dx = Math.abs(e.clientX - t.x), dy = Math.abs(e.clientY - t.y);
+      if (girada() ? dy > 6 && dy > dx : dx > 6 && dx > dy) prender(e);
+    },
+    onPointerUp: (e) => { if (toque.current && !arrastando.current) mover(e); soltar(); },
+    onPointerCancel: soltar,
   };
   /* stopPropagation: as setas também viram a página do documento. */
   const teclas = (e) => {
@@ -700,14 +716,15 @@ const SBSceneOpcoes = ({ page, onChange }) => {
   );
 };
 
-const SBScene = ({ page, sceneNo, ativa = true, editable, onChange, onPickImage, onDropImage, onUndoImage, onDropFile, pageNo, total }) => {
+const SBScene = ({ page, sceneNo, ativa = true, modo = null, editable, onChange, onPickImage, onDropImage, onUndoImage, onDropFile, pageNo, total }) => {
   const slot = sbSceneSlot(page);
   const dois = sbImage2Slot(page);
   const compare = !!page.compare;
   const textos = sbTemTextos(page);
   /* Quem só visualiza também alterna o modo. A escolha vive na tela dele: abre
      como a produção deixou e não muda nada para os outros. */
-  const [modoVisto, setModoVisto] = React.useState(null);
+  const [modoLocal, setModoVisto] = React.useState(null);
+  const modoVisto = modo || modoLocal;                  // no celular a chave fica fora da cartela
   const pilha = !editable && modoVisto ? modoVisto === "pilha" : sbEhPilha(page);
   const par = compare && !!slot.url && !!dois.url;      // as duas já chegaram
   const unica = slot.url || (compare ? dois.url : "");  // só uma delas (ou sem compare)
@@ -787,7 +804,7 @@ const SBScene = ({ page, sceneNo, ativa = true, editable, onChange, onPickImage,
       )}
 
       {SB_CAMPOS.filter((c) => sbCampoLigado(page, c.k)).map((c) => (
-        <div className="sb-field" key={c.k}>
+        <div className={`sb-field f-${c.k} ${!editable && !page[c.k] ? "vazio" : ""}`} key={c.k}>
           <span className="sb-field-lbl">{c.rotulo}</span>
           <div className="sb-field-row">
             <span className="sb-field-ico">{c.ico}</span>
@@ -811,7 +828,7 @@ const SBEnd = ({ pageNo, total }) => (
 );
 
 /* ─────────────────────── Uma página + sua moldura/escala ───────────────────── */
-const SBPage = ({ sb, page: real, index, scale, ativa = true, fluido = false, editable, viewVersion, onChange, onPickImage, onDropImage, onUndoImage, onDropFile }) => {
+const SBPage = ({ sb, page: real, index, scale, ativa = true, fluido = false, copia = false, modo = null, editable, viewVersion, onChange, onPickImage, onDropImage, onUndoImage, onDropFile }) => {
   const total = sb.pages.length;
   /* Olhando uma versão anterior: as imagens vêm do histórico e a página fica
      só de leitura — editar sempre acontece sobre o documento de agora. */
@@ -823,19 +840,18 @@ const SBPage = ({ sb, page: real, index, scale, ativa = true, fluido = false, ed
   else if (page.type === "disclaimer") inner = <SBDisclaimer {...common} />;
   else if (page.type === "assets")     inner = <SBAssets {...common} />;
   else if (page.type === "end")        inner = <SBEnd pageNo={index + 1} total={total} />;
-  else inner = <SBScene {...common} ativa={ativa} sceneNo={sbSceneIndex(sb.pages, page.id)} />;
+  else inner = <SBScene {...common} ativa={ativa} modo={modo} sceneNo={sbSceneIndex(sb.pages, page.id)} />;
 
-  /* Fluido: sem tamanho fixo e sem `scale`. A classe fica no wrapper, e é ela
-     que o CSS usa para refluir a página. A exportação em PDF clona o `.sb-p`
-     para um palco de 1280px FORA daqui, então o clone nunca vê `.fluido` e sai
-     no formato de impressão de sempre, mesmo exportando do celular. */
+  /* Fluido: sem tamanho fixo e sem `scale` — é a ficha de edição do celular, um
+     formulário e não uma cartela. `copia` (a ficha e as miniaturas) fica sem
+     data-sb-page: a exportação em PDF varre esse atributo, uma vez por página. */
   return (
     <div className={`sb-pagewrap ${fluido ? "fluido" : ""}`}
       style={fluido ? undefined : { width: SB_PAGE_W * scale, height: SB_PAGE_H * scale }}>
       <div className="sb-pageclip">
         {/* fora do .sb-p de propósito: a tarja não entra na exportação do PDF */}
         {past && <div className="sb-pastflag">Você está vendo a V{viewVersion}</div>}
-        <div className="sb-pagescale" style={fluido ? undefined : { transform: `scale(${scale})` }} data-sb-page={page.id}>
+        <div className="sb-pagescale" style={fluido ? undefined : { transform: `scale(${scale})` }} data-sb-page={copia ? undefined : page.id}>
           {inner}
         </div>
       </div>
@@ -891,6 +907,325 @@ const sbPageRoundsNote = (page) => {
   const versions = sbPageVersions(page);
   if (!versions.length) return null;
   return sbRoundsNote(versions[versions.length - 1], page.type !== "assets" ? "essa cena" : "essa página");
+};
+
+/* ═══════════════════════════ Celular ═════════════════════════════════════════
+   A cartela é a MESMA do computador e do PDF (1280×994), só reduzida: uma por
+   vez, com setas para o lado, e o resto da tela existe em função dela. O que no
+   computador mora em colunas e calhas vira barra de ações embaixo e gavetas.
+   Todas as cartelas seguem montadas, que é do que a exportação em PDF depende. */
+const useSbCelular = () => {
+  const [cel, setCel] = React.useState(
+    () => typeof window !== "undefined" && window.matchMedia(SB_FLUIDO_MQ).matches);
+  React.useEffect(() => {
+    const mq = window.matchMedia(SB_FLUIDO_MQ);
+    const ver = () => setCel(mq.matches);
+    ver();
+    mq.addEventListener?.("change", ver);
+    return () => mq.removeEventListener?.("change", ver);
+  }, []);
+  return cel;
+};
+
+const sbNomePagina = (pages, page) => {
+  if (!page) return "";
+  if (page.type === "scene") return "Cena " + sbPad(sbSceneIndex(pages, page.id));
+  return { cover: "Capa", disclaimer: "Disclaimer", assets: "Assets", end: "Contracapa" }[page.type] || "Página";
+};
+
+/* Gaveta que sobe do pé da tela. Trava a rolagem do documento atrás dela. */
+const SBGaveta = ({ titulo, sub = "", onFechar, className = "", children }) => {
+  const fechar = React.useRef(onFechar);
+  fechar.current = onFechar;
+  React.useEffect(() => {
+    const antes = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const tecla = (e) => { if (e.key === "Escape") fechar.current(); };
+    window.addEventListener("keydown", tecla);
+    return () => { document.body.style.overflow = antes; window.removeEventListener("keydown", tecla); };
+  }, []);
+  return (
+    <div className="sb-gav-bg" onClick={onFechar}>
+      <section className={`sb-gav ${className}`} role="dialog" aria-modal="true" aria-label={titulo}
+        onClick={(e) => e.stopPropagation()}>
+        <header className="sb-gav-topo">
+          <div><b>{titulo}</b>{sub && <span>{sub}</span>}</div>
+          <button type="button" onClick={onFechar} aria-label="Fechar"><Icon name="x" size={20} /></button>
+        </header>
+        <div className="sb-gav-corpo">{children}</div>
+      </section>
+    </div>
+  );
+};
+
+const SBCelTopo = ({ sb, onVoltar = null, estado = null, onMenu }) => {
+  const st = SB_STATUS[sb.status] || SB_STATUS.v1;
+  return (
+    <header className="sb-cel-topo">
+      {onVoltar && (
+        <button type="button" className="sb-cel-ic" onClick={onVoltar} aria-label="Voltar para a lista"><Icon name="chevron-left" size={22} /></button>
+      )}
+      <div className="sb-cel-id">
+        <b>{sb.cliente || "Storyboard"}</b>
+        <span>{estado || [sb.produto, sb.projeto].filter(Boolean).join(" · ") || "sem projeto"}</span>
+      </div>
+      <span className={`sb-cel-st ${st.tone}`} title={st.label}>{sb.status === "aprovado" ? "Aprovado" : `Em revisão · ${st.short}`}</span>
+      <button type="button" className="sb-cel-ic" onClick={onMenu} aria-label="Mais opções"><Icon name="menu" size={20} /></button>
+    </header>
+  );
+};
+
+/* Os dois jeitos de baixar o PDF, iguais nos menus do cliente e do console. */
+const SBMenuPdf = ({ onBaixar, disabled }) => (
+  <React.Fragment>
+    <button type="button" className="sb-gav-item" disabled={disabled} onClick={() => onBaixar(false)}>
+      <Icon name="download" size={18} /><span>Baixar PDF<i>Somente o storyboard</i></span>
+    </button>
+    <button type="button" className="sb-gav-item" disabled={disabled} onClick={() => onBaixar(true)}>
+      <Icon name="download" size={18} /><span>Baixar PDF comentado<i>Com os comentários ao lado</i></span>
+    </button>
+  </React.Fragment>
+);
+
+/* Deitado as ações vão para os lados da cartela, que fica com a altura toda. O
+   piso de largura evita confundir com o celular em pé de teclado aberto. */
+const SB_DEITADO_MQ = "(min-width:521px) and (max-height:520px)";
+
+/* O visor de cartelas. `cel` vem de quem monta a tela:
+     topo        cabeçalho
+     dados       campos do projeto (edição), mostrados junto da capa
+     principal   botão de destaque da barra
+     onComentar  abre a gaveta de comentários da página atual                  */
+const SBVisor = ({ sb, editable, current, setCurrent, cel, viewVersion, onPickVersion,
+                   onChangePage, onAddPage, onDeletePage, onMovePage,
+                   onPickImage, onDropImage, onUndoImage, onDropFile,
+                   paginasAberto, setPaginasAberto, abrirRoteiro }) => {
+  const pages = sb.pages || [];
+  const page = pages[current];
+  const total = pages.length;
+  const ref = React.useRef(null);
+  const palco = React.useRef(null);
+  const trilho = React.useRef(null);
+  const [escala, setEscala] = React.useState(0.28);
+  const [deitado, setDeitado] = React.useState(() => window.matchMedia(SB_DEITADO_MQ).matches);
+  const [ampliado, setAmpliado] = React.useState(false);
+  const [zoom, setZoom] = React.useState(false);        // pinça: o dedo passa a mover a tela
+  const [modos, setModos] = React.useState({});         // slider/pilha que esta pessoa escolheu
+  const [addAberto, setAddAberto] = React.useState(false);
+  const [apagar, setApagar] = React.useState(null);     // id esperando o segundo toque
+  /* Ampliar gira a cartela para usar o comprimento do aparelho. Com ele já
+     deitado não há o que girar. */
+  const girado = ampliado && !deitado && !editable;
+
+  React.useEffect(() => {
+    const mq = window.matchMedia(SB_DEITADO_MQ);
+    const ver = () => setDeitado(mq.matches);
+    mq.addEventListener?.("change", ver);
+    const vv = window.visualViewport;
+    const pinca = () => setZoom(vv.scale > 1.05);
+    vv?.addEventListener("resize", pinca);
+    return () => { mq.removeEventListener?.("change", ver); vv?.removeEventListener("resize", pinca); };
+  }, []);
+
+  /* O maior tamanho que cabe. Em pé manda a largura; deitado, a altura — e aí se
+     reserva uma coluna de cada lado para os botões. clientWidth/Height ignoram o
+     giro, então a conta vale também para a cartela ampliada. */
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    const medir = () => {
+      let w, h;
+      if (editable) { w = Math.min(palco.current.clientWidth, 560); h = Infinity; }
+      else if (deitado || girado) {
+        const c = getComputedStyle(el);
+        w = el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - 2 * (girado ? 72 : 116);
+        h = el.clientHeight - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom);
+      } else { w = palco.current.clientWidth; h = palco.current.clientHeight; }
+      setEscala(Math.max(0.1, Math.min(w / SB_PAGE_W, h / SB_PAGE_H)));
+    };
+    medir();
+    const ro = new ResizeObserver(medir);
+    ro.observe(el); ro.observe(palco.current);
+    return () => ro.disconnect();
+  }, [editable, deitado, girado]);
+
+  React.useEffect(() => {
+    if (!apagar) return;
+    const t = setTimeout(() => setApagar(null), 3500);
+    return () => clearTimeout(t);
+  }, [apagar]);
+
+  const ir = (i) => { if (i >= 0 && i < total && i !== current) setCurrent(i); };
+
+  /* Arrastar para o lado: a cartela acompanha o dedo e, ao soltar, vira ou volta.
+     Em cima do slider quem manda é o slider. */
+  const dedo = React.useRef(null);
+  const posicao = `translateX(${-100 * current}%)`;
+  const toques = {
+    onTouchStart: (e) => {
+      dedo.current = null;
+      if (zoom || e.touches.length > 1 || e.target.closest(".sb-cmp.slider")) return;
+      dedo.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, d: 0 };
+    },
+    onTouchMove: (e) => {
+      const t = dedo.current;
+      if (!t) return;
+      if (e.touches.length > 1) { dedo.current = null; trilho.current.style.cssText = `transform:${posicao}`; return; }
+      const x = e.touches[0].clientX - t.x, y = e.touches[0].clientY - t.y;
+      const lado = girado ? y : x, outro = girado ? x : y;
+      if (!t.d && (Math.abs(lado) < 8 || Math.abs(lado) < Math.abs(outro))) return;
+      /* nas pontas a cartela resiste em vez de andar */
+      t.d = (lado > 0 && current === 0) || (lado < 0 && current === total - 1) ? lado / 4 : lado;
+      trilho.current.style.cssText = `transition:none; transform:translateX(calc(${-100 * current}% + ${t.d}px))`;
+    },
+    onTouchEnd: () => {
+      const t = dedo.current;
+      dedo.current = null;
+      if (!t || !t.d) return;
+      const vira = Math.abs(t.d) > 45 ? (t.d < 0 ? 1 : -1) : 0;
+      const alvo = Math.min(total - 1, Math.max(0, current + vira));
+      trilho.current.style.cssText = `transform:translateX(${-100 * alvo}%)`;
+      ir(alvo);
+    },
+  };
+  toques.onTouchCancel = toques.onTouchEnd;
+
+  if (!page) return null;
+
+  const versoes = sbPageVersions(page);
+  const ultima = versoes[versoes.length - 1];
+  const vista = viewVersion ?? ultima;
+  const nCmt = sbCommentsVisiveis(page, (sb.comments || []).filter((c) => c.pageId === page.id), viewVersion).length;
+  const naTela = viewVersion != null ? sbPageAtVersion(page, viewVersion) : page;
+  const par = naTela.type === "scene" && naTela.compare && !!sbSceneSlot(naTela).url && !!sbImage2Slot(naTela).url;
+  const fixa = current < SB_LOCKED_HEAD || page.type === "end";
+
+  return (
+    <div className={`sb-cel sb-vis ${editable ? "editando" : deitado || girado ? "deitado" : "empe"} ${girado ? "girado" : ""} ${zoom ? "zoom" : ""}`}
+      ref={ref} style={{ "--px": 1 / escala, "--cartela": `${Math.round(SB_PAGE_W * escala)}px` }}>
+      {cel.topo}
+      {editable && page.type === "cover" && cel.dados}
+
+      <div className="sb-vis-palco" ref={palco} {...toques}
+        style={editable ? { height: Math.round(SB_PAGE_H * escala) } : undefined}>
+        <div className="sb-vis-trilho" ref={trilho} style={{ transform: posicao }}>
+          {pages.map((p, i) => (
+            <div className="sb-vis-slide" key={p.id} data-sb-item={i} aria-hidden={i !== current} inert={i === current ? undefined : ""}>
+              <SBPage sb={sb} page={p} index={i} scale={escala} editable={false} ativa={i === current}
+                modo={editable ? null : modos[p.id]} viewVersion={i === current ? viewVersion : null} />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <button type="button" className="sb-vis-seta ant" onClick={() => ir(current - 1)} disabled={current === 0} aria-label="Cartela anterior"><Icon name="chevron-left" size={28} /></button>
+      <div className="sb-vis-pos" aria-live="polite"><b>{sbNomePagina(pages, page)}</b><span>{current + 1} de {total}</span></div>
+      <button type="button" className="sb-vis-seta prox" onClick={() => ir(current + 1)} disabled={current === total - 1} aria-label="Próxima cartela"><Icon name="chevron-right" size={28} /></button>
+
+      <div className="sb-vis-acoes">
+        {girado && <button type="button" className="sb-vis-bt fechar" onClick={() => setAmpliado(false)}><Icon name="x" size={18} /> Fechar</button>}
+        {versoes.length > 1 && onPickVersion && (
+          <div className="sb-vis-seg" role="group" aria-label="Versões desta cartela">
+            {versoes.map((v) => (
+              <button type="button" key={v} className={v === vista ? "on" : ""} aria-pressed={v === vista}
+                onClick={() => onPickVersion(v === ultima ? null : v)}>V{v}</button>
+            ))}
+          </div>
+        )}
+        {!editable && par && (() => {
+          const pilha = modos[page.id] ? modos[page.id] === "pilha" : sbEhPilha(naTela);
+          const por = (m) => setModos((x) => ({ ...x, [page.id]: m }));
+          return (
+            <div className="sb-vis-seg" role="group" aria-label="Como ver a comparação">
+              <button type="button" className={pilha ? "" : "on"} aria-pressed={!pilha} onClick={() => por("slider")}>Slider</button>
+              <button type="button" className={pilha ? "on" : ""} aria-pressed={pilha} onClick={() => por("pilha")}>As duas</button>
+            </div>
+          );
+        })()}
+        {!girado && (
+          <button type="button" className={`sb-vis-bt ${nCmt ? "tem" : ""}`} onClick={cel.onComentar}>
+            {nCmt ? `${nCmt} ${nCmt === 1 ? "comentário" : "comentários"}` : cel.comenta ? "Comentar" : "Comentários"}
+          </button>
+        )}
+        {!girado && !deitado && !editable && (
+          <button type="button" className="sb-vis-bt" aria-label="Ampliar a cartela"
+            onClick={() => setAmpliado(true)}><Icon name="fullscreen" size={17} />{!(versoes.length > 1 || par) && " Ampliar"}</button>
+        )}
+      </div>
+
+      {editable && (
+        <div className="sb-vis-ficha">
+          <div className="sb-item-ed">
+            <span className="sb-mover" role="group" aria-label="Mover a cartela">
+            <button type="button" onClick={() => onMovePage(current, -1)} disabled={current === 0} aria-label="Mover a cartela para antes"><Icon name="chevron-left" size={18} /></button>Mover
+            <button type="button" onClick={() => onMovePage(current, +1)} disabled={current >= total - 1} aria-label="Mover a cartela para depois"><Icon name="chevron-right" size={18} /></button></span>
+            {!fixa && (
+              <button type="button" className={apagar === page.id ? "armado" : ""} aria-label="Excluir cartela"
+                onClick={() => (apagar === page.id ? (setApagar(null), onDeletePage(current)) : setApagar(page.id))}>
+                {apagar === page.id ? "Excluir?" : <Icon name="trash" size={17} />}
+              </button>
+            )}
+            {page.type !== "end" && (
+              <button type="button" className="mais" onClick={() => setAddAberto(true)}><Icon name="plus" size={16} /> Nova cartela</button>
+            )}
+          </div>
+          {page.type !== "cover" && page.type !== "end" && (
+            <SBPage key={page.id} copia fluido sb={sb} page={page} index={current} scale={1} editable viewVersion={viewVersion}
+              onChange={(np) => onChangePage(current, np)}
+              onPickImage={(slot) => onPickImage(current, slot)}
+              onDropImage={(slot) => onDropImage(current, slot)}
+              onUndoImage={(slot) => onUndoImage(current, slot)}
+              onDropFile={(slot, file) => onDropFile(current, slot, file)} />
+          )}
+        </div>
+      )}
+
+      <nav className="sb-cel-barra" aria-label="Ações do storyboard">
+        <button type="button" className="sb-cel-aba" onClick={() => setPaginasAberto(true)}><Icon name="grid" size={19} /><span>Cartelas</span></button>
+        <button type="button" className="sb-cel-aba" onClick={abrirRoteiro}><Icon name="list" size={19} /><span>Roteiro</span></button>
+        {cel.principal}
+      </nav>
+
+      {paginasAberto && (
+        <SBGaveta titulo="Cartelas" sub={`${total} no total`} onFechar={() => setPaginasAberto(false)}>
+          <SBMiniaturas sb={sb} current={current} onAbrir={(i) => { setPaginasAberto(false); ir(i); }} />
+        </SBGaveta>
+      )}
+
+      {addAberto && (
+        <SBGaveta titulo="Nova cartela" sub={`Depois de: ${sbNomePagina(pages, page)}`} onFechar={() => setAddAberto(false)}>
+          {[["scene", "Cena", "Imagem, textos ou comparação"], ["assets", "Assets", "Até 4 imagens de referência"], ["disclaimer", "Disclaimer", "Um bloco de texto"]].map(([tipo, nome, desc]) => (
+            <button type="button" key={tipo} className="sb-gav-item" onClick={() => { setAddAberto(false); onAddPage(current + 1, tipo); }}>
+              <Icon name="plus" size={18} /><span>{nome}<i>{desc}</i></span>
+            </button>
+          ))}
+        </SBGaveta>
+      )}
+    </div>
+  );
+};
+
+/* O índice é feito das próprias cartelas, em miniatura. */
+const SBMiniaturas = ({ sb, current, onAbrir }) => {
+  const ref = React.useRef(null);
+  const [w, setW] = React.useState(0);
+  React.useLayoutEffect(() => {
+    const medir = () => setW(ref.current.querySelector(".sb-pags-img").clientWidth);
+    medir();
+    window.addEventListener("resize", medir);
+    return () => window.removeEventListener("resize", medir);
+  }, []);
+  return (
+    <div className="sb-pags" ref={ref}>
+      {sb.pages.map((p, i) => (
+        <button type="button" key={p.id} className={i === current ? "on" : ""} onClick={() => onAbrir(i)}>
+          <span className="sb-pags-img" aria-hidden="true" inert="">
+            {!!w && <SBPage copia sb={sb} page={p} index={i} scale={w / SB_PAGE_W} editable={false} viewVersion={null} />}
+          </span>
+          <b>{sbNomePagina(sb.pages, p)}</b>
+        </button>
+      ))}
+    </div>
+  );
 };
 
 /* ═══════════════════════════ Roteiro (tecla R) ═══════════════════════════════
@@ -1193,7 +1528,7 @@ const SBRotPainel = ({ sb, cenas, sel, setSel, revisao }) => {
             <button onClick={() => setSel(null)}>ver todas</button>
           </>
         ) : (
-          <span>{revisao ? "Clique numa cena para comentar" : "Comentários de todas as cenas"}</span>
+          <span>{revisao ? "Toque numa cena do roteiro para comentar" : "Comentários de todas as cenas"}</span>
         )}
       </div>
 
@@ -1271,6 +1606,9 @@ const SBRoteiro = ({ sb, onClose, editable = false, onAddCena = null, onEditarCe
   const [pdfBusy, setPdfBusy] = React.useState(false);
   const [erro, setErro] = React.useState("");
   const [sel, setSel] = React.useState(null);
+  /* No celular o painel é uma gaveta: aberta o tempo todo ela tomava meia tela. */
+  const celular = useSbCelular();
+  const [painel, setPainel] = React.useState(false);
   /* Antes de medir não há como saber onde as páginas quebram. `null` = ainda
      medindo; a régua fica montada e invisível, e as folhas só aparecem depois. */
   const [paginas, setPaginas] = React.useState(null);
@@ -1447,7 +1785,7 @@ const SBRoteiro = ({ sb, onClose, editable = false, onAddCena = null, onEditarCe
     if (i === 0) return <SBRotCabecalho sb={sb} cenas={cenas} />;
     const c = cenas[i - 1];
     return <SBRotCena cena={c} sel={naFolha && sel === c.id} nComentarios={porCena[c.id] || 0}
-      onSel={naFolha && podeSelecionar && !editar ? setSel : null}
+      onSel={naFolha && podeSelecionar && !editar ? (id) => { setSel(id); setPainel(true); } : null}
       editar={editar} />;
   };
   const quantos = cenas.length + 1;
@@ -1502,10 +1840,23 @@ const SBRoteiro = ({ sb, onClose, editable = false, onAddCena = null, onEditarCe
           ))}
         </div>
 
-        {comComentarios && (
+        {comComentarios && !celular && (
           <SBRotPainel sb={sb} cenas={cenas} sel={sel} setSel={setSel} revisao={revisao} />
         )}
       </div>
+      {comComentarios && celular && (
+        <div className="sb-rot-barra">
+          <button type="button" className="sb-cel-go" onClick={() => { setSel(null); setPainel(true); }}>
+            {revisao && (sb.roteiroStatus || "v1") !== "aprovado" ? "Comentar e aprovar" : "Ver comentários"}
+            {cenas.some((c) => porCena[c.id]) && <i>{cenas.reduce((t, c) => t + (porCena[c.id] || 0), 0)}</i>}
+          </button>
+        </div>
+      )}
+      {comComentarios && celular && painel && (
+        <SBGaveta titulo="Revisão do roteiro" className="alta" onFechar={() => setPainel(false)}>
+          <SBRotPainel sb={sb} cenas={cenas} sel={sel} setSel={setSel} revisao={revisao} />
+        </SBGaveta>
+      )}
     </div>
   );
 };
@@ -1517,7 +1868,7 @@ const SBDeck = ({ sb, editable, current, setCurrent, onChangePage, onAddPage, on
                   /* Revisão do roteiro (trilha própria, ver SB_TRILHAS no
                      server.js). `null` = documento sem painel; um objeto liga o
                      comentar/enviar/aprovar do cliente. */
-                  revisaoRoteiro = null, roteiroComComentarios = false, onRoteiroChange = null }) => {
+                  revisaoRoteiro = null, roteiroComComentarios = false, onRoteiroChange = null, cel = null }) => {
   const viewRef  = React.useRef(null);
   const stageRef = React.useRef(null);
   const frameRef = React.useRef(null);
@@ -1540,18 +1891,8 @@ const SBDeck = ({ sb, editable, current, setCurrent, onChangePage, onAddPage, on
      dele enquanto o roteiro está aberto. O atalho é do teclado, então o estado
      nasce aqui e sobe; o contrário obrigaria os dois pais a repetir a tecla R. */
   React.useEffect(() => { if (onRoteiroChange) onRoteiroChange(roteiro); }, [roteiro]);
-  /* Celular: o documento deixa de ser folha encolhida e passa a refluir. */
-  const [estreito, setEstreito] = React.useState(
-    () => typeof window !== "undefined" && window.matchMedia(SB_FLUIDO_MQ).matches);
-  React.useEffect(() => {
-    const mq = window.matchMedia(SB_FLUIDO_MQ);
-    const ver = () => setEstreito(mq.matches);
-    ver();
-    mq.addEventListener?.("change", ver);
-    return () => mq.removeEventListener?.("change", ver);
-  }, []);
-  /* Na grade o zoom out é o objetivo — ali a folha volta a ser miniatura. */
-  const fluido = estreito && !grade;
+  /* Celular: outra tela, o SBVisor. */
+  const estreito = useSbCelular();
   const pages = sb.pages || [];
   const total = pages.length;
 
@@ -1612,7 +1953,8 @@ const SBDeck = ({ sb, editable, current, setCurrent, onChangePage, onAddPage, on
       window.removeEventListener("resize", fit);
       window.removeEventListener("orientationchange", fit);
     };
-  }, []);
+    /* Sair do modo celular monta o palco de novo, e ele precisa ser medido. */
+  }, [estreito]);
 
   /* Abrir a grade ou o roteiro tira/devolve colunas da tela, e o palco muda de
      largura sem a janela mudar de tamanho. Sem esta remedida a folha voltava
@@ -1648,6 +1990,45 @@ const SBDeck = ({ sb, editable, current, setCurrent, onChangePage, onAddPage, on
   const page = pages[current];
   const canDelete = editable && page && current >= SB_LOCKED_HEAD && page.type !== "end";
 
+  const telaRoteiro = roteiro && (
+    <SBRoteiro sb={sb} onClose={() => setRoteiro(false)} editable={editable}
+      revisao={revisaoRoteiro} comComentarios={roteiroComComentarios}
+      /* Editar aqui é editar a cena: o texto vai para o mesmo campo da
+         mesma página, pelo mesmo caminho do editor do deck. Não existe
+         cópia do roteiro para sair de sincronia. */
+      onEditarCena={(pageId, nome, valor) => {
+        const i = pages.findIndex((p) => p.id === pageId);
+        if (i < 0) return;
+        onChangePage(i, { ...pages[i], [nome]: valor });
+      }}
+      onAddCena={() => {
+        /* Entra depois da última cena — é onde o roteiro continua. Ainda
+           sem cena nenhuma, entra logo após as páginas fixas do documento
+           (capa e disclaimer), nunca depois dos assets ou da contracapa.
+           Daqui em diante é o mesmo caminho do "+" da calha: a cena nasce
+           no deck, é salva e vira a página atual, então fechar o roteiro
+           deixa você já nela para preencher. */
+        let pos = -1;
+        pages.forEach((p, i) => { if (p.type === "scene") pos = i + 1; });
+        /* Nasce com os textos ligados: herdar "sem textos" da cena anterior
+           criaria uma cena que não aparece no roteiro de onde foi pedida. */
+        onAddPage(pos < 0 ? SB_LOCKED_HEAD : pos, "scene", { textos: true });
+      }} />
+  );
+
+  if (estreito && cel) {
+    return (
+      <React.Fragment>
+        <SBVisor sb={sb} editable={editable} current={current} setCurrent={setCurrent} cel={cel}
+          viewVersion={viewVersion} onPickVersion={onPickVersion}
+          onChangePage={onChangePage} onAddPage={onAddPage} onDeletePage={onDeletePage} onMovePage={onMovePage}
+          onPickImage={onPickImage} onDropImage={onDropImage} onUndoImage={onUndoImage} onDropFile={onDropFile}
+          paginasAberto={grade} setPaginasAberto={setGrade} abrirRoteiro={() => setRoteiro(true)} />
+        {telaRoteiro}
+      </React.Fragment>
+    );
+  }
+
   return (
     <div className="sb-stage" ref={stageRef}>
       {/* Duas calhas verticais ladeando a folha: à esquerda a identificação do
@@ -1661,24 +2042,20 @@ const SBDeck = ({ sb, editable, current, setCurrent, onChangePage, onAddPage, on
       {/* Na grade a moldura solta o tamanho da folha e ocupa o palco inteiro —
           é a mesma esteira de páginas de sempre, só disposta em colunas e com a
           escala das miniaturas. Nada é montado duas vezes. */}
-      <div className={`sb-frame ${sheet && !grade && !fluido ? "hug" : ""} ${grade ? "emgrade" : ""} ${fluido ? "fluido" : ""}`} ref={frameRef}
-        style={sheet && !grade && !fluido ? { width: sheet.w, height: sheet.h } : undefined}>
+      <div className={`sb-frame ${sheet && !grade ? "hug" : ""} ${grade ? "emgrade" : ""}`} ref={frameRef}
+        style={sheet && !grade ? { width: sheet.w, height: sheet.h } : undefined}>
         {!grade && (
           <SBBtn className="sb-nav prev" seed={11} onClick={() => setCurrent((i) => Math.max(i - 1, 0))}
             disabled={current === 0} aria-label="Página anterior">‹</SBBtn>
         )}
 
-        <div className={`sb-viewport ${grade ? "grade" : ""} ${fluido ? "fluido" : ""}`} ref={viewRef}
+        <div className={`sb-viewport ${grade ? "grade" : ""}`} ref={viewRef}
           style={grade ? { "--sb-cols": gradeCols, "--sb-vao": GRADE_VAO + "px" } : undefined}>
-          {/* No modo fluido a esteira não desliza: a página que não é a atual
-              fica escondida por CSS (aria-hidden), e assim a altura do trilho é
-              a da página aberta — ela cresce à vontade e a tela rola. Todas
-              seguem montadas, que é do que a exportação em PDF depende. */}
-          <div className="sb-track" style={grade || fluido ? undefined : { transform: `translateX(${-current * 100}%)` }}>
+          <div className="sb-track" style={grade ? undefined : { transform: `translateX(${-current * 100}%)` }}>
             {pages.map((p, i) => (
               <div className={`sb-slide ${grade && i === current ? "atual" : ""}`} key={p.id}
                 aria-hidden={!grade && i !== current}>
-                <SBPage sb={sb} page={p} index={i} scale={grade ? gradeScale : scale} fluido={fluido} ativa={i === current}
+                <SBPage sb={sb} page={p} index={i} scale={grade ? gradeScale : scale} ativa={i === current}
                   editable={editable && !grade}
                   viewVersion={i === current ? viewVersion : null}
                   onChange={(np) => onChangePage(i, np)}
@@ -1755,31 +2132,7 @@ const SBDeck = ({ sb, editable, current, setCurrent, onChangePage, onAddPage, on
       {/* Cobre o palco em vez de substituir a moldura: as páginas seguem
           montadas embaixo, e é delas que a exportação em PDF varre o conteúdo —
           pedir o PDF com o roteiro aberto continua dando o mesmo documento. */}
-      {roteiro && (
-        <SBRoteiro sb={sb} onClose={() => setRoteiro(false)} editable={editable}
-          revisao={revisaoRoteiro} comComentarios={roteiroComComentarios}
-          /* Editar aqui é editar a cena: o texto vai para o mesmo campo da
-             mesma página, pelo mesmo caminho do editor do deck. Não existe
-             cópia do roteiro para sair de sincronia. */
-          onEditarCena={(pageId, nome, valor) => {
-            const i = pages.findIndex((p) => p.id === pageId);
-            if (i < 0) return;
-            onChangePage(i, { ...pages[i], [nome]: valor });
-          }}
-          onAddCena={() => {
-            /* Entra depois da última cena — é onde o roteiro continua. Ainda
-               sem cena nenhuma, entra logo após as páginas fixas do documento
-               (capa e disclaimer), nunca depois dos assets ou da contracapa.
-               Daqui em diante é o mesmo caminho do "+" da calha: a cena nasce
-               no deck, é salva e vira a página atual, então fechar o roteiro
-               deixa você já nela para preencher. */
-            let pos = -1;
-            pages.forEach((p, i) => { if (p.type === "scene") pos = i + 1; });
-            /* Nasce com os textos ligados: herdar "sem textos" da cena anterior
-               criaria uma cena que não aparece no roteiro de onde foi pedida. */
-            onAddPage(pos < 0 ? SB_LOCKED_HEAD : pos, "scene", { textos: true });
-          }} />
-      )}
+      {telaRoteiro}
     </div>
   );
 };
@@ -2187,7 +2540,7 @@ const StoryboardsPanel = ({ list, setList, addToast, query = "", requestOpen = n
                   {sb.unread > 0 && <span className="sb-bell" title={`${sb.unread} atualização(ões) não vista(s)`}>🔔 {sb.unread}</span>}
                   {sb.cliente || <em>sem cliente</em>}
                 </span>
-                <span className="sb-col-proj">{sb.projeto || "—"}</span>
+                <span className="sb-col-proj">{sb.produto && <i className="sb-so-cel">{sb.produto}</i>}{sb.projeto || "—"}</span>
                 <span className="sb-col-cat">{sb.categoria || "—"}</span>
                 <span className="sb-col-status"><b className={`sb-pill ${st.tone}`}>{st.label}</b></span>
                 <span className="sb-c-dim sb-col-last">{sb.lastCommentAt ? sbStamp(sb.lastCommentAt) : "—"}</span>
@@ -2237,6 +2590,8 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
   /* Com o roteiro aberto, o painel dele substitui a coluna de comentários do
      deck: duas listas do mesmo assunto lado a lado era ruído, não escolha. */
   const [roteiroAberto, setRoteiroAberto] = React.useState(false);
+  const celular = useSbCelular();
+  const [folha, setFolha] = React.useState(null);      // gaveta aberta no celular
   React.useEffect(() => { setVerView(null); }, [current, editing]);
   const fileRef = React.useRef(null);
   const target = React.useRef({ page: -1, slot: null });
@@ -2584,12 +2939,38 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
   const docNote = sbRoundsNote(sb.version || 1, "este storyboard");
   const naoEnviados = shownComments.filter((c) => !c.submitted).length;
 
+  const painelComentarios = (acoes) => (
+    <SBComments pageNo={current + 1} total={sb.pages.length} comments={shownComments}
+      editable canComment={false} draft="" setDraft={() => {}} onSend={() => {}}
+      viewVersion={editing ? null : verView} onAdminRemove={removeComment}
+      contexto={sbPageRoundsNote(page)}
+      pendingNote={naoEnviados ? `${naoEnviados} comentário(s) que o cliente ainda não enviou` : ""}
+      acoes={acoes} />
+  );
+  const fecharFolha = () => setFolha(null);
+  const cel = !celular ? null : {
+    onComentar: () => setFolha("comentarios"),
+    topo: <SBCelTopo sb={sb} onVoltar={onBack} onMenu={() => setFolha("menu")}
+      estado={!editing ? null : enviando ? "Enviando a imagem…" : dirty ? "Salvando…" : "Editando · tudo salvo"} />,
+    dados: (
+      <div className="sb-cel-dados">
+        {[["cliente", "Cliente"], ["produto", "Produto"], ["projeto", "Projeto"], ["categoria", "Categoria"]].map(([k, nome]) => (
+          <label key={k}><span>{nome}</span>
+            <input value={sb[k] || ""} onChange={(e) => patch({ [k]: e.target.value })} /></label>
+        ))}
+      </div>
+    ),
+    principal: editing
+      ? <button type="button" className="sb-cel-go" onClick={leaveEdit} disabled={salvandoVisivel}><Icon name="check" size={17} /> {salvandoVisivel ? "Salvando…" : "Concluir"}</button>
+      : <button type="button" className="sb-cel-go" onClick={() => setEditing(true)}><Icon name="edit" size={16} /> Editar</button>,
+  };
+
   return (
     <div className="sb-editor">
       <style>{SB_CSS}</style>
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={onFile} />
 
-      <header className="sb-ed-head">
+      {!celular && <header className="sb-ed-head">
         <button className="sb-back" onClick={onBack}><Icon name="chevron-left" size={16} /> Storyboards</button>
 
         {/* Em leitura a identificação não aparece aqui: ela está na calha do
@@ -2641,17 +3022,17 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
             </React.Fragment>
           )}
         </div>
-      </header>
+      </header>}
 
       <div className={`sb-workspace ${roteiroAberto ? "comroteiro" : ""}`}>
         {/* A tarja flutua sobre o documento em vez de ser uma linha da coluna.
             Entrando e saindo do fluxo a cada tecla, ela mudava a altura do palco
             e a folha era reescalada junto — o documento "pulava" enquanto se
             digitava. Aqui ela não ocupa espaço nenhum. */}
-        {editing && dirty && !enviando && (
+        {!celular && editing && dirty && !enviando && (
           <div className="sb-dirty">Alterações não salvas — o link do cliente ainda mostra a versão anterior.</div>
         )}
-        {enviando && <div className="sb-enviando">Enviando a imagem…</div>}
+        {!celular && enviando && <div className="sb-enviando">Enviando a imagem…</div>}
 
         {/* Mesma calha da tela do cliente — mesma marcação, mesmo logo, mesma
             posição. O console deixa de ter um desenho próprio: o que se revisa
@@ -2664,7 +3045,7 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
           onPickImage={pickImage} onDropImage={dropImage} onUndoImage={undoImage}
           onDropFile={soltarArquivo}
           viewVersion={editing ? null : verView} onPickVersion={editing ? null : setVerView}
-          roteiroComComentarios onRoteiroChange={setRoteiroAberto}
+          roteiroComComentarios onRoteiroChange={setRoteiroAberto} cel={cel}
           railTop={
             <React.Fragment>
               <div className="sb-rail-id">
@@ -2674,17 +3055,34 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
               <span className="sb-rail-logo"><img src="/dual_logo.svg" alt="Framety · Grupo Skyline" /></span>
             </React.Fragment>
           } />
-        {!roteiroAberto && <SBComments pageNo={current + 1} total={sb.pages.length} comments={shownComments}
-          editable canComment={false} draft="" setDraft={() => {}} onSend={() => {}}
-          viewVersion={editing ? null : verView} onAdminRemove={removeComment}
-          contexto={sbPageRoundsNote(page)}
-          pendingNote={naoEnviados ? `${naoEnviados} comentário(s) que o cliente ainda não enviou` : ""}
-          acoes={sb.status !== "aprovado" && (
-            <div className="sb-side-acts">
-              <span className={`sb-vernote ${docNote.tone}`}>{docNote.text}</span>
-            </div>
-          )} />}
+        {!celular && !roteiroAberto && painelComentarios(sb.status !== "aprovado" && (
+          <div className="sb-side-acts">
+            <span className={`sb-vernote ${docNote.tone}`}>{docNote.text}</span>
+          </div>
+        ))}
       </div>
+
+      {celular && folha === "comentarios" && (
+        <SBGaveta titulo={sbNomePagina(sb.pages, page)} sub={(sbPageRoundsNote(page) || docNote).text} className="alta" onFechar={fecharFolha}>
+          {painelComentarios(null)}
+        </SBGaveta>
+      )}
+      {celular && folha === "menu" && (
+        <SBGaveta titulo={sb.cliente || "Storyboard"} sub={`${st.label} · ${docNote.text}`} onFechar={fecharFolha}>
+          <button type="button" className="sb-gav-item" onClick={() => { fecharFolha(); sbCopy(sbShareUrl(sb), addToast); }}>
+            <Icon name="share" size={18} /><span>Copiar link do cliente<i>Para ele ver, comentar e aprovar</i></span>
+          </button>
+          {editing && (
+            <button type="button" className="sb-gav-item" onClick={() => { fecharFolha(); setCurrent(0); window.scrollTo(0, 0); }}>
+              <Icon name="edit" size={18} /><span>Dados do projeto<i>Cliente, produto, projeto e categoria</i></span>
+            </button>
+          )}
+          {!editing && <SBMenuPdf disabled={baixando} onBaixar={(c) => { fecharFolha(); baixarPdf(c); }} />}
+          {onExit && !editing && (
+            <button type="button" className="sb-gav-item" onClick={onExit}><Icon name="logout" size={18} /><span>Sair<i>Encerrar a sessão neste aparelho</i></span></button>
+          )}
+        </SBGaveta>
+      )}
 
       {exportState && (
         <div className="sb-modal-bg solid">
@@ -2917,6 +3315,8 @@ const StoryboardSharePage = () => {
   const [busy, setBusy] = React.useState(false);
   const [note, setNote] = React.useState("");
   const [askApprove, setAskApprove] = React.useState(false);
+  const celular = useSbCelular();
+  const [folha, setFolha] = React.useState(null);     // gaveta aberta no celular
   const [exportState, setExport] = React.useState(null);   // {value, withComments} enquanto gera o PDF
   const [pedidoPdf, setPedidoPdf] = React.useState(null);  // exportação agendada para o próximo commit
 
@@ -3041,6 +3441,26 @@ const StoryboardSharePage = () => {
   const docNote = sbRoundsNote(sb.version || 1, "este storyboard");
   const semRodadas = sbRoundsLeft(sb.version || 1) <= 0;
 
+  const painelComentarios = (acoes) => (
+    <SBComments pageNo={current + 1} total={sb.pages.length} comments={shownComments} viewVersion={verView}
+      canComment={!approved} draft={page ? (draft[page.id] || "") : ""}
+      setDraft={(t) => page && setDraft((d) => ({ ...d, [page.id]: t }))}
+      onSend={() => page && tryComment(page.id)}
+      onRemove={removeComment}
+      contexto={sbPageRoundsNote(page)}
+      pendingNote={pending.length ? `${pending.length} comentário(s) ainda não enviado(s)` : ""}
+      acoes={acoes} />
+  );
+  const fecharFolha = () => setFolha(null);
+  const pedirAprovacao = () => (ident?.name ? setAskApprove("deck") : setAskFor({ kind: "approve", escopo: "deck" }));
+  const cel = !celular ? null : {
+    comenta: !approved, onComentar: () => setFolha("comentarios"),
+    topo: <SBCelTopo sb={sb} onMenu={() => setFolha("menu")} />,
+    principal: approved
+      ? <span className="sb-cel-ok"><Icon name="check" size={17} /> Aprovado</span>
+      : <button type="button" className="sb-cel-go" onClick={() => setFolha("concluir")}>Concluir revisão{!!pending.length && <i>{pending.length}</i>}</button>,
+  };
+
   return (
     <div className="sb-share">
       <style>{SB_CSS}</style>
@@ -3052,7 +3472,7 @@ const StoryboardSharePage = () => {
           onChangePage={() => {}} onAddPage={() => {}} onDeletePage={() => {}} onMovePage={() => {}}
           onPickImage={() => {}} onDropImage={() => {}} onUndoImage={() => {}}
           viewVersion={verView} onPickVersion={setVerView}
-          roteiroComComentarios onRoteiroChange={setRoteiroAberto}
+          roteiroComComentarios onRoteiroChange={setRoteiroAberto} cel={cel}
           revisaoRoteiro={{
             busy,
             /* Quem sabe qual cena está selecionada é o próprio roteiro, então o
@@ -3073,7 +3493,7 @@ const StoryboardSharePage = () => {
             </React.Fragment>
           } />
 
-        {!roteiroAberto && <div className="sb-sidecol">
+        {!celular && !roteiroAberto && <div className="sb-sidecol">
           <div className="sb-sidetop">
             <div className="sb-dl">
               <SBBtn className="sb-ghostbtn" seed={13} disabled={busy}><Icon name="download" size={15} /> Baixar PDF</SBBtn>
@@ -3093,14 +3513,7 @@ const StoryboardSharePage = () => {
           {note && <div className="sb-note" onClick={() => setNote("")}>{note} <em>(toque para fechar)</em></div>}
           {approved && <div className="sb-approved">✓ Este storyboard foi aprovado. Não é mais possível comentar.</div>}
 
-          <SBComments pageNo={current + 1} total={sb.pages.length} comments={shownComments} viewVersion={verView}
-          canComment={!approved} draft={page ? (draft[page.id] || "") : ""}
-          setDraft={(t) => page && setDraft((d) => ({ ...d, [page.id]: t }))}
-          onSend={() => page && tryComment(page.id)}
-          onRemove={removeComment}
-          contexto={sbPageRoundsNote(page)}
-          pendingNote={pending.length ? `${pending.length} comentário(s) ainda não enviado(s)` : ""}
-          acoes={!approved && (
+          {painelComentarios(!approved && (
             /* Enviar/aprovar moraram numa faixa fixa no rodapé; vieram para o pé
                do painel — é onde a ação pertence e devolve altura ao documento.
                A contagem de rodadas do storyboard fica aqui, colada no botão que
@@ -3115,13 +3528,48 @@ const StoryboardSharePage = () => {
               <SBBtn className="sb-ghostbtn sm" seed={14} disabled={busy || !pending.length || semRodadas} onClick={() => submitAll("deck")}>
                 <Icon name="send" size={14} /> Enviar e solicitar revisão
               </SBBtn>
-              <SBBtn className="sb-okbtn sm" seed={15} disabled={busy} onClick={() => (ident?.name ? setAskApprove("deck") : setAskFor({ kind: "approve", escopo: "deck" }))}>
+              <SBBtn className="sb-okbtn sm" seed={15} disabled={busy} onClick={pedirAprovacao}>
                 <Icon name="check" size={14} /> Aprovar storyboard
               </SBBtn>
             </div>
-          )} />
+          ))}
         </div>}
       </div>
+
+      {celular && note && <button type="button" className="sb-cel-aviso" onClick={() => setNote("")}>{note}</button>}
+      {celular && folha === "comentarios" && (
+        <SBGaveta titulo={sbNomePagina(sb.pages, page)} sub={(sbPageRoundsNote(page) || docNote).text} className="alta" onFechar={fecharFolha}>
+          {approved && <div className="sb-approved">✓ Este storyboard foi aprovado. Não é mais possível comentar.</div>}
+          {painelComentarios(null)}
+        </SBGaveta>
+      )}
+      {celular && folha === "menu" && (
+        <SBGaveta titulo={sb.cliente || "Storyboard"} sub={`${st.label} · ${docNote.text}`} onFechar={fecharFolha}>
+          <SBMenuPdf disabled={busy} onBaixar={(c) => { fecharFolha(); download(c); }} />
+        </SBGaveta>
+      )}
+      {celular && folha === "concluir" && (
+        <SBGaveta titulo="Concluir revisão" sub={docNote.text} onFechar={fecharFolha}>
+          <div className={`sb-fim ${pending.length && !semRodadas ? "pede" : "aprova"}`}>
+            <div className="sb-fim-op ajuste">
+              <b>Pedir ajustes</b>
+              <p>{semRodadas ? "As rodadas de alteração acabaram. Para seguir ajustando, fale com a produção."
+                : pending.length ? `${pending.length === 1 ? "1 comentário vai" : pending.length + " comentários vão"} para a produção. Usa uma rodada.`
+                : "Comente pelo menos uma cena para pedir ajustes."}</p>
+              <button type="button" disabled={busy || !pending.length || semRodadas} onClick={() => { fecharFolha(); submitAll("deck"); }}>
+                <Icon name="send" size={16} /> Enviar comentários
+              </button>
+            </div>
+            <div className="sb-fim-op aprovar">
+              <b>Está tudo certo</b>
+              <p>Aprovar encerra a revisão: não dá mais para comentar.</p>
+              <button type="button" disabled={busy} onClick={() => { fecharFolha(); pedirAprovacao(); }}>
+                <Icon name="check" size={17} /> Aprovar storyboard
+              </button>
+            </div>
+          </div>
+        </SBGaveta>
+      )}
 
       {exportState && (
         <div className="sb-modal-bg solid">
@@ -3319,68 +3767,6 @@ body.sb-appmode .admin-topbar{ display:none; }
 .sb-frame.hug{ height:auto; align-self:center; border-radius:14px; box-shadow:0 18px 60px rgba(0,0,0,.5); }
 .sb-frame.hug .sb-pagewrap{ box-shadow:none; }
 .sb-viewport{ overflow:hidden; min-height:0; height:100%; width:100%; display:flex; align-items:center; justify-content:center; }
-
-/* ── celular: a página REFLUI em vez de encolher ────────────────────────────
-   Tudo aqui pende de .fluido, que só existe na tela. A exportação em PDF clona
-   o .sb-p para um palco de 1280px fora desta árvore, então continua saindo no
-   formato de impressão — inclusive exportando do celular. */
-.sb-frame.fluido{ width:100%; height:auto; align-self:stretch; display:block; }
-.sb-viewport.fluido{ overflow:visible; height:auto; display:block; }
-.sb-viewport.fluido .sb-track{ display:block; width:100%; height:auto; transform:none; transition:none; }
-.sb-viewport.fluido .sb-slide{ display:block; width:100%; height:auto; }
-/* só a página aberta ocupa espaço; as outras seguem montadas (o PDF depende
-   disso) mas fora do fluxo */
-.sb-viewport.fluido .sb-slide[aria-hidden="true"]{ display:none; }
-.sb-pagewrap.fluido{ width:100%; height:auto; border-radius:12px; }
-.sb-pagewrap.fluido .sb-pageclip{ position:static; border-radius:12px; }
-.sb-pagewrap.fluido .sb-pagescale{ width:100%; height:auto; transform:none; }
-.sb-pagewrap.fluido .sb-p{ width:100%; height:auto; min-height:0; }
-
-/* cena: imagem em cima, texto embaixo em tamanho de leitura */
-.sb-pagewrap.fluido .sb-p-scene{ display:flex; flex-direction:column; }
-.sb-pagewrap.fluido .sb-scene-img{ width:100%; height:auto; aspect-ratio:16/9; }
-.sb-pagewrap.fluido .sb-scene-img.empty{ padding:0 20px; }
-.sb-pagewrap.fluido .sb-scene-ph{ font-size:14px; line-height:1.5; }
-.sb-pagewrap.fluido .sb-scene-box{ padding:16px 16px 18px; }
-.sb-pagewrap.fluido .sb-scene-title{ font-size:19px; letter-spacing:.05em; margin:0 0 10px; }
-.sb-pagewrap.fluido .sb-field{ margin-bottom:12px; }
-.sb-pagewrap.fluido .sb-field-lbl{ font-size:9.5px; letter-spacing:.14em; margin-left:0; margin-bottom:2px; }
-.sb-pagewrap.fluido .sb-field-row{ gap:7px; }
-.sb-pagewrap.fluido .sb-field-ico{ font-size:13px; width:17px; }
-.sb-pagewrap.fluido .sb-field-val{ font-size:14.5px; line-height:1.45; }
-/* compare no celular: o slider segue 16:9; na pilha cada imagem tem a sua */
-.sb-pagewrap.fluido .sb-p-scene.semtexto .sb-scene-img{ height:auto; }
-.sb-pagewrap.fluido .sb-scene-img.empilhada{ aspect-ratio:auto; }
-.sb-pagewrap.fluido .sb-scene-img.empilhada .sb-cmp{ position:relative; inset:auto; }
-.sb-pagewrap.fluido .sb-scene-img.empilhada .sb-cmp-lado{ flex:none; aspect-ratio:16/9; }
-.sb-pagewrap.fluido .sb-cmp-tag{ font-size:11px; padding:3px 8px; bottom:8px; }
-.sb-pagewrap.fluido .sb-cmp-lado.um .sb-cmp-tag, .sb-pagewrap.fluido .sb-cmp.pilha .sb-cmp-lado.dois .sb-cmp-tag{ left:8px; }
-.sb-pagewrap.fluido .sb-cmp.slider .sb-cmp-lado.dois .sb-cmp-tag{ right:8px; }
-.sb-pagewrap.fluido .sb-cmp-pega{ width:44px; height:44px; margin:-22px 0 0 -22px; font-size:18px; }
-/* no alto: a imagem é baixa, e as setas de página ocupam o meio e a base */
-.sb-pagewrap.fluido .sb-p-scene[class] .sb-cmp-pega{ top:22%; }
-.sb-pagewrap.fluido .sb-cmp-falta{ font-size:11px; padding:6px 10px; bottom:10px; }
-.sb-pagewrap.fluido .sb-p-scene.semtexto .sb-scene-box{ padding:12px 16px; flex-wrap:wrap; gap:10px; }
-.sb-pagewrap.fluido .sb-p-scene.semtexto .sb-logo-sm{ margin:0 0 0 auto; }
-.sb-pagewrap.fluido .sb-p-scene .sb-opc{ position:static; flex-wrap:wrap; margin-bottom:10px; gap:7px; }
-.sb-pagewrap.fluido .sb-opc button{ font-size:12.5px; }
-/* número e logo saem do canto absoluto e viram um rodapé de verdade */
-.sb-pagewrap.fluido .sb-logo-sm{ position:static; display:block; width:96px; margin:14px 0 0 auto; }
-.sb-pagewrap.fluido .sb-pageno{ right:12px; top:10px; font-size:11px; }
-
-/* assets: mosaico vira uma coluna */
-.sb-pagewrap.fluido .sb-p-assets{ padding:16px 16px 20px; }
-.sb-pagewrap.fluido .sb-assets-title{ font-size:17px; margin-bottom:12px; }
-.sb-pagewrap.fluido .sb-mosaic{ display:flex; flex-direction:column; gap:14px; }
-.sb-pagewrap.fluido .sb-mosaic .sb-mo{ grid-row:auto; }
-.sb-pagewrap.fluido .sb-mo-img{ aspect-ratio:16/9; flex:none; }
-.sb-pagewrap.fluido .sb-mo-cap{ font-size:12px; }
-.sb-pagewrap.fluido .sb-mo-add{ padding:18px; font-size:13px; }
-
-/* capa, disclaimer e contracapa: proporção livre e texto proporcional */
-.sb-pagewrap.fluido .sb-p-cover, .sb-pagewrap.fluido .sb-p-end{ min-height:56vw; padding:26px 18px; }
-.sb-pagewrap.fluido .sb-p-disclaimer{ padding:24px 18px; }
-.sb-pagewrap.fluido .sb-logo-lg{ width:min(62%, 240px); }
 
 /* ── arrastar e soltar imagem ───────────────────────────────────────────────
    O realce vive DENTRO da folha, então some por completo quando não se está
@@ -4019,53 +4405,336 @@ body.sb-appmode .admin-topbar{ display:none; }
   .sb-tr{ grid-template-columns:74px 1.2fr 1fr 1.1fr 110px; }
   .sb-tr > .sb-col-cat, .sb-tr > .sb-col-last{ display:none; }
 }
-@media (max-width:760px){
-  .sb-stage{ gap:6px; }
-  .sb-nav{ width:34px; height:60px; font-size:20px; }
-  .sb-verbar{ gap:8px; }
-  .sb-vernote{ font-size:9.5px; padding:3px 8px; }
-  .sb-tr{ grid-template-columns:60px 1fr 100px; }
-  .sb-tr > .sb-col-proj, .sb-tr > .sb-col-status{ display:none; }
-  .sb-capa{ width:60px; height:38px; }
+/* ═══ CELULAR ═══════════════════════════════════════════════════════════════
+   .sb-cel só existe no SBVisor. A exportação em PDF clona o .sb-p para um palco
+   de 1280px fora dela, então nada daqui chega ao papel. A cartela não é
+   redesenhada: só se mexe no que é controle (slider, etiquetas, chaves). */
+.sb-cel{ font-family:var(--font-sans,'Inter',system-ui,sans-serif); color:#f2f2f4; }
+.sb-cel button, .sb-gav button, .sb-rot-barra button{ font-family:inherit; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+.sb-cel button:focus-visible, .sb-gav button:focus-visible{ outline:2px solid #7fc0ea; outline-offset:2px; }
+
+/* cabeçalho */
+.sb-cel-topo{ display:flex; align-items:center; gap:6px; min-height:54px; padding:4px 6px 4px 16px;
+  background:rgba(8,8,10,.94); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); border-bottom:1px solid rgba(255,255,255,.09); }
+.sb-cel-ic{ width:44px; height:44px; flex:none; display:flex; align-items:center; justify-content:center; background:none; border:none; border-radius:12px; color:#f2f2f4; cursor:pointer; }
+.sb-cel-ic:active{ background:rgba(255,255,255,.1); }
+.sb-cel-ic:first-child{ margin-left:-12px; }
+.sb-cel-id{ flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.sb-cel-id b{ font-size:17px; font-weight:700; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sb-cel-id span{ font-size:12.5px; line-height:1.25; color:#a3a3ae; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sb-cel-st{ flex:none; font-size:12px; font-weight:600; padding:6px 10px; border-radius:20px; white-space:nowrap; }
+.sb-cel-st.wait{ background:rgba(255,183,3,.15); color:#ffc93c; }
+.sb-cel-st.ok{ background:rgba(46,196,132,.16); color:#4fdca0; }
+
+/* dados do projeto, só na edição */
+.sb-cel-dados{ display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:16px 16px 4px; max-width:620px; margin:0 auto; }
+.sb-cel-dados label{ display:flex; flex-direction:column; gap:5px; min-width:0; }
+.sb-cel-dados span{ font-size:12.5px; color:#a3a3ae; }
+.sb-cel-dados input{ width:100%; height:46px; padding:0 12px; border-radius:11px; border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.06); color:#f2f2f4; font:500 16px/1 inherit; font-family:inherit; }
+.sb-cel-dados input:focus{ outline:none; border-color:var(--accent,#2E86C1); }
+
+/* o visor */
+.sb-vis{ --sb-barra:calc(66px + env(safe-area-inset-bottom,0px)); }
+.sb-vis.empe{ height:100vh; height:100dvh; overflow:hidden; display:grid; grid-template-columns:72px minmax(0,1fr) 72px;
+  grid-template-rows:auto minmax(0,1fr) auto auto auto;
+  grid-template-areas:"topo topo topo" "palco palco palco" "ant pos prox" "acoes acoes acoes" "barra barra barra"; }
+.sb-vis > .sb-cel-topo{ grid-area:topo; }
+.sb-vis-palco{ grid-area:palco; position:relative; overflow:hidden; touch-action:pan-y pinch-zoom; }
+.sb-vis.zoom .sb-vis-palco, .sb-vis.zoom .sb-cmp.slider{ touch-action:auto; }
+.sb-vis-trilho{ position:absolute; inset:0; display:flex; transition:transform .28s cubic-bezier(.3,.7,.2,1); }
+.sb-vis-slide{ flex:0 0 100%; height:100%; display:flex; align-items:center; justify-content:center; }
+.sb-vis .sb-vis-slide .sb-pagewrap, .sb-vis .sb-vis-slide .sb-pageclip{ border-radius:0; box-shadow:none; }
+.sb-vis-seta{ width:56px; height:52px; margin:auto; padding:0; display:flex; align-items:center; justify-content:center; border:none; border-radius:16px; background:rgba(255,255,255,.12); color:#fff; cursor:pointer; }
+.sb-vis-seta:active{ background:var(--accent,#2E86C1); }
+.sb-vis-seta:disabled{ opacity:.25; }
+.sb-vis-seta.ant{ grid-area:ant; }
+.sb-vis-seta.prox{ grid-area:prox; }
+.sb-vis-pos{ grid-area:pos; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; padding:12px 0; text-align:center; }
+.sb-vis-pos b{ font-size:17px; font-weight:700; }
+.sb-vis-pos span{ font-size:13px; color:#a3a3ae; font-variant-numeric:tabular-nums; }
+.sb-vis-acoes{ grid-area:acoes; display:flex; flex-wrap:wrap; justify-content:center; gap:8px; padding:0 12px 12px; }
+.sb-vis-bt{ min-height:44px; padding:0 16px; display:inline-flex; align-items:center; justify-content:center; gap:8px; border:none; border-radius:12px; background:rgba(255,255,255,.09); color:#f2f2f4; font-size:14.5px; font-weight:600; white-space:nowrap; cursor:pointer; }
+.sb-vis-bt:active{ background:rgba(255,255,255,.2); }
+.sb-vis-bt.tem{ background:rgba(var(--accent-rgb),.3); color:#b7dcf5; }
+.sb-vis-seg{ display:flex; padding:3px; border-radius:12px; background:rgba(255,255,255,.09); }
+.sb-vis-seg button{ min-width:44px; min-height:38px; padding:0 12px; border:none; border-radius:9px; background:none; color:#c4c4ce; font-size:14.5px; font-weight:600; white-space:nowrap; cursor:pointer; }
+.sb-vis-seg button.on{ background:#f2f2f4; color:#101013; }
+
+/* controles dentro da cartela: --px devolve a eles o tamanho de dedo */
+.sb-vis .sb-vis-slide .sb-opc, .sb-pags .sb-opc{ display:none; }
+.sb-vis .sb-vis-slide .sb-cmp.slider{ touch-action:pan-y pinch-zoom; }
+.sb-vis.girado .sb-vis-slide .sb-cmp.slider, .sb-vis.girado .sb-vis-palco{ touch-action:pan-x pinch-zoom; }
+.sb-vis .sb-vis-slide .sb-p-scene .sb-cmp-pega{ top:50%; transform:scale(calc(.72 * var(--px))); }
+.sb-vis .sb-vis-slide .sb-cmp-linha{ width:calc(2px * var(--px)); margin-left:calc(-1px * var(--px)); }
+.sb-vis .sb-vis-slide .sb-cmp-tag{ font-size:calc(10px * var(--px)); padding:calc(3px * var(--px)) calc(7px * var(--px)); border-radius:calc(5px * var(--px)); }
+.sb-vis .sb-vis-slide .sb-pastflag{ font-family:inherit; font-size:12px; font-weight:600; letter-spacing:0; text-transform:none; padding:5px; }
+.sb-vis .sb-vis-slide .sb-mosaic:empty{ display:flex; align-items:center; justify-content:center; }
+.sb-vis .sb-vis-slide .sb-mosaic:empty::before{ content:"Nenhuma imagem de referência ainda"; font-family:inherit; font-size:calc(13px * var(--px)); color:#6f6f7a; }
+
+/* deitado (ou ampliado): a cartela com a altura toda, botões dos lados */
+.sb-vis.deitado{ height:100vh; height:100dvh; overflow:hidden; display:grid; column-gap:0;
+  padding:0 env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);
+  grid-template-columns:minmax(0,1fr) var(--cartela) minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto;
+  grid-template-areas:"topo palco acoes" "ant palco prox" "barra palco pos"; }
+.sb-vis.deitado > .sb-cel-topo{ border:none; background:none; padding:4px 4px 4px 12px; gap:0; align-items:flex-start; }
+.sb-vis.deitado .sb-cel-st, .sb-vis.deitado .sb-cel-id span{ display:none; }
+.sb-vis.deitado .sb-cel-id{ padding-top:11px; }
+.sb-vis.deitado .sb-cel-id b{ font-size:15px; }
+.sb-vis.deitado .sb-vis-acoes{ flex-direction:column; flex-wrap:nowrap; align-items:stretch; justify-content:flex-start; padding:8px; }
+.sb-vis.deitado .sb-vis-bt{ padding:0 6px; font-size:14px; }
+.sb-vis.deitado .sb-vis-seg{ flex-wrap:wrap; }
+.sb-vis.deitado .sb-vis-seg button{ flex:1; padding:0 6px; font-size:14px; }
+.sb-vis.deitado .sb-vis-pos{ padding:8px 4px 14px; }
+.sb-vis.deitado .sb-vis-pos b{ font-size:15px; }
+.sb-vis.deitado .sb-cel-barra{ flex-wrap:wrap; gap:4px; padding:8px; border:none; background:none; }
+.sb-vis.deitado .sb-cel-aba{ flex:1; width:auto; height:46px; gap:3px; }
+.sb-vis.deitado .sb-cel-go, .sb-vis.deitado .sb-cel-ok{ flex:1 0 100%; height:44px; font-size:14px; gap:6px; white-space:nowrap; }
+
+/* ampliado: gira a cartela para usar o comprimento do aparelho em pé */
+.sb-vis.girado{ position:fixed; z-index:90; left:100vw; top:0; width:100vh; width:100dvh; height:100vw; padding:0; transform-origin:0 0; transform:rotate(90deg); background:#08080a; }
+.sb-vis.girado > .sb-cel-topo, .sb-vis.girado .sb-cel-barra{ display:none; }
+@media (prefers-reduced-motion:reduce){ .sb-vis-trilho{ transition:none; } }
+
+/* edição: a cartela em cima, do jeito que vai sair, e os campos dela embaixo */
+.sb-vis.editando{ padding-bottom:var(--sb-barra); display:grid; grid-template-columns:72px minmax(0,1fr) 72px; }
+.sb-vis.editando > *{ grid-column:1 / -1; }
+.sb-vis.editando > .sb-cel-topo{ grid-area:auto / 1 / auto / -1; position:sticky; top:0; z-index:50; }
+.sb-vis.editando .sb-vis-palco{ grid-area:auto / 1 / auto / -1; }
+.sb-vis.editando .sb-vis-seta.ant{ grid-area:auto / 1; }
+.sb-vis.editando .sb-vis-pos{ grid-area:auto / 2; }
+.sb-vis.editando .sb-vis-seta.prox{ grid-area:auto / 3; }
+.sb-vis.editando .sb-vis-acoes{ grid-area:auto / 1 / auto / -1; }
+.sb-vis.editando .sb-cel-barra{ position:fixed; left:0; right:0; bottom:0; z-index:55; }
+.sb-vis .sb-cel-dados{ width:100%; padding-bottom:18px; }
+.sb-vis-ficha{ width:100%; max-width:620px; margin:0 auto; padding:0 12px 16px; display:flex; flex-direction:column; gap:12px; }
+.sb-cel .sb-vis-ficha .sb-pagewrap.fluido{ border-radius:16px; overflow:hidden; }
+.sb-cel .sb-vis-ficha .sb-p-scene .sb-scene-title, .sb-cel .sb-vis-ficha .sb-scene-img > img, .sb-cel .sb-vis-ficha .sb-cmp{ display:none; }
+.sb-cel .sb-vis-ficha .sb-opc{ margin-top:0 !important; }
+.sb-item-ed{ display:flex; gap:8px; }
+.sb-item-ed button{ min-width:46px; height:46px; display:inline-flex; align-items:center; justify-content:center; gap:7px; border-radius:12px; border:1px solid rgba(255,255,255,.14); background:none; color:#e4e4ea; font-size:14.5px; font-weight:600; cursor:pointer; }
+.sb-mover{ display:flex; align-items:center; border-radius:12px; box-shadow:inset 0 0 0 1px rgba(255,255,255,.14); font-size:14.5px; font-weight:600; }
+.sb-item-ed .sb-mover button{ min-width:38px; border:none; }
+.sb-item-ed button:disabled{ opacity:.3; }
+.sb-item-ed .mais{ flex:1; border-color:transparent; background:rgba(255,255,255,.08); }
+.sb-item-ed .armado{ padding:0 14px; background:#c0392b; border-color:transparent; color:#fff; }
+
+/* a ficha de edição: os campos da cartela como formulário */
+.sb-cel .sb-pagewrap.fluido{ width:100%; height:auto; border-radius:0; box-shadow:none; }
+.sb-cel .sb-pagewrap.fluido .sb-pageclip{ position:static; border-radius:0; }
+.sb-cel .sb-pagewrap.fluido .sb-pastflag{ position:static; font-family:inherit; font-size:13px; font-weight:600; letter-spacing:0; text-transform:none; padding:9px 12px; }
+.sb-cel .sb-pagewrap.fluido .sb-pagescale{ width:100%; height:auto; transform:none; }
+.sb-cel .sb-pagewrap.fluido .sb-p{ width:100%; height:auto; min-height:0; overflow:visible; font-family:inherit; }
+.sb-cel .sb-pagewrap.fluido .sb-pageno, .sb-cel .sb-pagewrap.fluido .sb-logo-sm{ display:none; }
+.sb-cel .sb-pagewrap.fluido .sb-p.soltando, .sb-cel .sb-pagewrap.fluido .sb-mo.soltando{ outline:none; }
+
+/* capa e contracapa */
+.sb-cel .sb-pagewrap.fluido .sb-p-cover{ flex-direction:column; padding:52px 24px 26px; }
+.sb-cel .sb-pagewrap.fluido .sb-p-cover .sb-logo-lg{ width:min(64%,230px); }
+.sb-cel .sb-pagewrap.fluido .sb-cover-foot{ position:static; width:100%; margin-top:44px; padding-top:18px; border-top:1px solid #e6e6ec; text-align:center; }
+.sb-cel .sb-pagewrap.fluido .sb-cover-code{ font-size:15px; font-weight:700; line-height:1.45; letter-spacing:.01em; overflow-wrap:anywhere; text-wrap:balance; }
+.sb-cel .sb-pagewrap.fluido .sb-cover-date{ font-size:13px; color:#6f6f7a; }
+.sb-cel .sb-pagewrap.fluido .sb-p-end{ padding:40px 24px; }
+.sb-cel .sb-pagewrap.fluido .sb-p-end .sb-logo-lg{ width:min(48%,170px); }
+
+/* disclaimer: letra de rodapé, não bloco de destaque */
+.sb-cel .sb-pagewrap.fluido .sb-p-disc{ display:block; padding:18px 18px 20px; }
+.sb-cel .sb-pagewrap.fluido .sb-p-disc::before{ content:"Sobre este material"; display:block; font-size:14px; font-weight:700; margin-bottom:6px; }
+.sb-cel .sb-pagewrap.fluido .sb-disc-txt{ font-size:13.5px; line-height:1.6; font-weight:400; text-align:left; color:#5d5d68; }
+
+/* assets */
+.sb-cel .sb-pagewrap.fluido .sb-p-assets{ display:block; padding:18px; }
+.sb-cel .sb-pagewrap.fluido .sb-assets-title{ font-size:21px; line-height:1.25; letter-spacing:0; margin-bottom:14px; }
+.sb-cel .sb-pagewrap.fluido .sb-mosaic{ display:flex; flex-direction:column; gap:18px; }
+.sb-cel .sb-pagewrap.fluido .sb-mosaic:empty{ align-items:center; justify-content:center; min-height:150px; border-radius:12px; background:#f3f3f6; }
+.sb-cel .sb-pagewrap.fluido .sb-mosaic:empty::before{ content:"Nenhuma imagem de referência ainda"; font-size:14px; color:#6f6f7a; }
+.sb-cel .sb-pagewrap.fluido .sb-mo{ flex-direction:column-reverse; gap:8px; }
+.sb-cel .sb-pagewrap.fluido .sb-mo-cap{ font-size:14.5px; line-height:1.4; color:#4b4b55; text-align:left; margin:0; }
+.sb-cel .sb-pagewrap.fluido .sb-mo-cap .sb-ph{ display:none; }
+.sb-cel .sb-pagewrap.fluido .sb-mo-img{ flex:none; background:none; }
+.sb-cel .sb-pagewrap.fluido .sb-mo-img img, .sb-cel .sb-pagewrap.fluido .sb-mo-empty{ height:auto; aspect-ratio:16/9; border-radius:12px; background:#f3f3f6; }
+.sb-cel .sb-pagewrap.fluido .sb-mo-tools{ position:static; padding-top:8px; gap:8px; }
+.sb-cel .sb-pagewrap.fluido .sb-mo-add{ min-height:96px; border-radius:12px; font-size:15px; color:#4b4b55; }
+
+/* cena */
+.sb-cel .sb-pagewrap.fluido .sb-p-scene .sb-scene-img{ width:100%; height:auto; padding:0; display:block; }
+.sb-cel .sb-pagewrap.fluido .sb-scene-img > img{ height:auto; aspect-ratio:16/9; }
+.sb-cel .sb-pagewrap.fluido .sb-p-scene .sb-scene-img.empty{ display:flex; flex-direction:column; justify-content:center; min-height:190px; background:#26262e; }
+.sb-cel .sb-pagewrap.fluido .sb-scene-ph{ width:auto; padding:22px; font-size:15.5px; line-height:1.5; opacity:1; }
+.sb-cel .sb-pagewrap.fluido .sb-p-scene .sb-scene-box{ display:block; padding:18px 18px 20px; }
+.sb-cel .sb-pagewrap.fluido .sb-p-scene .sb-scene-title{ font-size:21px; line-height:1.2; letter-spacing:.01em; margin:0; }
+.sb-cel .sb-pagewrap.fluido .sb-field{ margin:14px 0 0; }
+.sb-cel .sb-pagewrap.fluido .sb-field.vazio, .sb-cel .sb-pagewrap.fluido .sb-field-ico{ display:none; }
+.sb-cel .sb-pagewrap.fluido .sb-field-lbl{ margin:0 0 3px; font-size:12px; font-weight:600; letter-spacing:.02em; color:#777782; }
+.sb-cel .sb-pagewrap.fluido .sb-field-val{ font-style:normal; font-size:15px; line-height:1.5; color:#4b4b55; }
+.sb-cel .sb-pagewrap.fluido .f-locucao .sb-field-val{ font-size:17.5px; line-height:1.48; font-weight:500; color:#101013; }
+
+/* compare */
+.sb-cel .sb-pagewrap.fluido .sb-cmp{ position:relative; inset:auto; }
+.sb-cel .sb-pagewrap.fluido .sb-cmp.slider{ aspect-ratio:16/9; }
+.sb-cel .sb-pagewrap.fluido .sb-cmp.pilha .sb-cmp-lado{ flex:none; aspect-ratio:16/9; }
+.sb-cel .sb-pagewrap.fluido .sb-cmp img{ height:100%; }
+.sb-cel .sb-pagewrap.fluido .sb-cmp .sb-cmp-tag{ bottom:10px; font-size:12px; font-weight:600; letter-spacing:0; padding:5px 10px; }
+.sb-cel .sb-pagewrap.fluido .sb-cmp-lado.um .sb-cmp-tag, .sb-cel .sb-pagewrap.fluido .sb-cmp.pilha .dois .sb-cmp-tag{ left:10px; }
+.sb-cel .sb-pagewrap.fluido .sb-cmp.slider .dois .sb-cmp-tag{ right:10px; }
+.sb-cel .sb-pagewrap.fluido .sb-p-scene .sb-cmp-pega{ top:50%; width:48px; height:48px; margin:-24px 0 0 -24px; }
+.sb-cel .sb-pagewrap.fluido .sb-cmp-falta{ display:none; }
+.sb-cel .sb-pagewrap.fluido .sb-p-scene .sb-opc{ position:static; display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+.sb-cel .sb-pagewrap.fluido .sb-opc button{ min-height:44px; font-size:14.5px; }
+.sb-cel .sb-pagewrap.fluido .sb-opc-ch{ padding:0 16px 0 12px; }
+.sb-cel .sb-pagewrap.fluido .sb-opc-campos{ order:3; width:100%; gap:6px; margin:0; }
+.sb-cel .sb-pagewrap.fluido .sb-opc-campos button{ flex:1; }
+.sb-cel .sb-pagewrap.fluido .sb-opc-seg{ order:4; width:100%; padding:3px; border-radius:13px; background:#ececf1; }
+.sb-cel .sb-pagewrap.fluido .sb-opc .sb-opc-seg button{ flex:1; min-height:40px; padding:0 8px; border:none; border-radius:10px; background:none; color:#55555f; font-weight:600; }
+.sb-cel .sb-pagewrap.fluido .sb-opc .sb-opc-seg button.on{ background:#fff; color:#101013; box-shadow:0 1px 4px rgba(0,0,0,.18); }
+
+/* edição: as ferramentas saem de cima da imagem */
+.sb-cel .sb-pagewrap.fluido .sb-scene-tools{ position:static; display:flex; flex-direction:column; align-items:stretch; gap:10px; padding:12px 14px; background:#101014; }
+.sb-cel .sb-pagewrap.fluido .sb-cmp-tools{ gap:8px; }
+.sb-cel .sb-pagewrap.fluido .sb-cmp-tools b{ flex:1; background:none; padding:0; font-size:14.5px; }
+.sb-cel .sb-pagewrap.fluido .sb-minibtn{ min-height:42px; padding:0 14px; border-radius:11px; font-size:14px; font-weight:600; background:#2b2b34; }
+.sb-cel .sb-pagewrap.fluido .sb-minibtn.accent{ background:var(--accent,#2E86C1); }
+.sb-cel .sb-pagewrap.fluido .sb-edit{ font-size:16px; padding:11px 12px; border:1px solid #d5d5de; border-radius:11px; background:#f7f7fa; }
+.sb-cel .sb-pagewrap.fluido .f-locucao .sb-edit{ font-size:17px; }
+.sb-cel .sb-pagewrap.fluido .sb-edit:focus{ border-color:var(--accent,#2E86C1); background:#fff; }
+.sb-cel .sb-pagewrap.fluido .sb-scene-ph.sb-edit{ width:auto; margin:22px 18px; padding:12px; color:#fff; background:rgba(255,255,255,.08); border-color:rgba(255,255,255,.28); }
+
+/* barra de baixo */
+.sb-cel-barra, .sb-rot-barra{ display:flex; align-items:center; gap:4px; padding:8px 12px calc(8px + env(safe-area-inset-bottom,0px)); background:rgba(14,14,18,.97); border-top:1px solid rgba(255,255,255,.1); }
+.sb-cel-barra{ grid-area:barra; }
+.sb-rot-barra{ flex:none; }
+.sb-cel-aba{ width:72px; height:52px; flex:none; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; border:none; border-radius:12px; background:none; color:#d4d4dc; font-size:12px; font-weight:500; cursor:pointer; }
+.sb-cel-aba:active{ background:rgba(255,255,255,.1); }
+.sb-cel-go, .sb-cel-ok{ flex:1; height:50px; display:flex; align-items:center; justify-content:center; gap:8px; border:none; border-radius:14px; font-size:16px; font-weight:700; }
+.sb-cel-go{ background:var(--accent,#2E86C1); color:#fff; cursor:pointer; }
+.sb-cel-go:active{ filter:brightness(1.15); }
+.sb-cel-go:disabled{ opacity:.6; }
+.sb-cel-go i{ min-width:24px; height:24px; padding:0 7px; border-radius:12px; background:#fff; color:#14507a; font-size:13.5px; line-height:24px; font-style:normal; text-align:center; }
+.sb-cel-ok{ color:#4fdca0; background:rgba(46,196,132,.14); }
+.sb-cel-aviso{ position:fixed; left:12px; right:12px; bottom:calc(78px + env(safe-area-inset-bottom,0px)); z-index:70; padding:14px 16px; border-radius:14px; border:none; background:#1d6b4b; color:#fff; font:500 14.5px/1.45 var(--font-sans,'Inter',system-ui,sans-serif); text-align:left; box-shadow:0 10px 30px rgba(0,0,0,.5); }
+
+/* gavetas */
+.sb-gav-bg{ position:fixed; inset:0; z-index:300; display:flex; align-items:flex-end; justify-content:center; background:rgba(0,0,0,.62); animation:sb-surge .18s ease-out; }
+.sb-gav{ width:100%; max-width:620px; max-height:88vh; max-height:88dvh; display:flex; flex-direction:column; border-radius:22px 22px 0 0; background:#1a1a20; color:#f2f2f4;
+  font-family:var(--font-sans,'Inter',system-ui,sans-serif); animation:sb-sobe .24s cubic-bezier(.2,.8,.3,1); }
+@keyframes sb-surge{ from{ opacity:0; } }
+@keyframes sb-sobe{ from{ transform:translateY(40px); opacity:.4; } }
+@media (prefers-reduced-motion:reduce){ .sb-gav, .sb-gav-bg{ animation:none; } }
+.sb-gav-topo{ flex:none; display:flex; align-items:flex-start; gap:12px; padding:18px 8px 12px 20px; }
+.sb-gav-topo div{ flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; }
+.sb-gav-topo b{ font-size:19px; font-weight:700; line-height:1.25; }
+.sb-gav-topo span{ font-size:13.5px; line-height:1.4; color:#a3a3ae; }
+.sb-gav-topo button{ width:44px; height:44px; margin-top:-8px; flex:none; display:flex; align-items:center; justify-content:center; background:none; border:none; color:#c4c4ce; cursor:pointer; }
+.sb-gav-corpo{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:2px 20px calc(20px + env(safe-area-inset-bottom,0px)); }
+.sb-gav-item{ width:100%; min-height:62px; display:flex; align-items:center; gap:16px; padding:10px 2px; background:none; border:none; border-top:1px solid rgba(255,255,255,.08); color:#f2f2f4; font-size:16px; font-weight:600; text-align:left; cursor:pointer; }
+.sb-gav-item:first-child{ border-top:none; }
+.sb-gav-item svg{ flex:none; color:#8fc6ec; }
+.sb-gav-item i{ display:block; margin-top:2px; font-style:normal; font-size:13.5px; font-weight:400; color:#a3a3ae; }
+.sb-gav-item:disabled{ opacity:.45; }
+
+/* índice de páginas */
+.sb-pags{ display:grid; grid-template-columns:1fr 1fr; gap:16px 12px; padding-top:5px; }
+.sb-pags button{ display:flex; flex-direction:column; gap:7px; padding:0; background:none; border:none; color:#d4d4dc; text-align:left; cursor:pointer; }
+.sb-pags-img{ width:100%; aspect-ratio:${SB_PAGE_W}/${SB_PAGE_H}; overflow:hidden; border-radius:8px; background:#fff; }
+.sb-pags-img .sb-pagewrap, .sb-pags-img .sb-pageclip{ border-radius:0; box-shadow:none; }
+.sb-pags b{ font-size:14.5px; font-weight:600; }
+.sb-pags .on .sb-pags-img{ box-shadow:0 0 0 2px #1a1a20, 0 0 0 4px var(--accent,#2E86C1); }
+.sb-pags .on b{ color:#8fc6ec; }
+
+/* concluir a revisão: o passo provável fica cheio, o outro só contornado */
+.sb-fim{ display:flex; flex-direction:column; gap:12px; }
+.sb-fim-op{ padding:16px; border-radius:16px; background:rgba(255,255,255,.05); }
+.sb-fim-op b{ font-size:16px; }
+.sb-fim-op p{ margin:4px 0 14px; font-size:14.5px; line-height:1.45; color:#b4b4bf; }
+.sb-fim-op button{ width:100%; height:50px; display:flex; align-items:center; justify-content:center; gap:9px; border-radius:13px; border:1px solid rgba(255,255,255,.22); background:none; color:#f2f2f4; font-size:15.5px; font-weight:700; cursor:pointer; }
+.sb-fim-op button:disabled{ opacity:.4; }
+.sb-fim.pede .ajuste button{ background:var(--accent,#2E86C1); border-color:transparent; }
+.sb-fim.aprova{ flex-direction:column-reverse; }
+.sb-fim.aprova .aprovar button{ background:#2ec484; border-color:transparent; color:#04231a; }
+
+/* comentários dentro da gaveta */
+.sb-gav.alta{ min-height:60vh; }
+.sb-gav.alta .sb-gav-corpo{ display:flex; flex-direction:column; }
+.sb-gav .sb-side{ flex:1; height:auto; min-height:0; padding:0; gap:14px; border:none; border-radius:0; background:none; overflow:visible; }
+.sb-gav .sb-side-head{ display:none; }
+.sb-gav .sb-side-body{ flex:1 0 auto; overflow:visible; gap:10px; }
+.sb-gav .sb-side-empty{ font-size:15px; margin:10px 0; }
+.sb-gav .sb-cmt{ padding:14px; border-radius:14px; font-size:15.5px; }
+.sb-gav .sb-cmt-who b{ font-size:14.5px; }
+.sb-gav .sb-cmt-co{ font-size:12.5px; }
+.sb-gav .sb-cmt-co, .sb-gav .sb-cmt-foot time, .sb-gav .sb-cmt-del, .sb-gav .sb-rot-cmt-pe{ color:#a9a9b4; }
+.sb-gav .sb-cmt-ver{ display:none; }
+.sb-gav .sb-cmt-foot{ border-top:none; padding-top:0; flex-wrap:wrap; }
+.sb-gav .sb-cmt-foot time, .sb-gav .sb-cmt-tag, .sb-gav .sb-side-pending{ font-family:inherit; font-size:12.5px; letter-spacing:0; text-transform:none; }
+.sb-gav .sb-cmt-del{ font-size:13.5px; min-height:36px; padding:0 4px; }
+.sb-gav .sb-side-pending{ background:none; border:none; padding:0; text-align:left; }
+.sb-gav .sb-cmt-new{ position:sticky; bottom:calc(-20px - env(safe-area-inset-bottom,0px)); margin:0 -20px calc(-20px - env(safe-area-inset-bottom,0px)); padding:12px 20px calc(16px + env(safe-area-inset-bottom,0px)); background:#1a1a20; gap:10px; }
+.sb-gav textarea{ font-size:16px; min-height:78px; padding:12px 14px; border-radius:13px; resize:none; }
+.sb-gav .sb-cmt-new .sb-ghostbtn, .sb-gav .sb-rot-side-novo .sb-ghostbtn{ align-self:stretch; justify-content:center; min-height:48px; border:none; border-radius:13px; background:var(--accent,#2E86C1); color:#fff; font-size:15.5px; font-weight:700; }
+
+/* casca: a tela rola inteira, sem altura presa */
+@media (max-width:760px), (max-height:520px){
+  .sb-share, .sb-standalone.lendo{ display:block; height:auto; min-height:100dvh; overflow:visible; padding:0; }
+  .sb-workspace{ display:block; }
+  .sb-editor{ display:block; height:auto; max-width:none; }
+  body.sb-appmode .admin-main{ overflow:visible; height:auto; display:block; padding:0; }
+  body.sb-appmode .admin-shell{ display:block; height:auto; overflow:visible; }
+  /* confirmações por cima do roteiro e das gavetas */
+  .sb-modal-bg{ z-index:400; }
+  .sb-modal input{ font-size:16px; min-height:46px; }
+  .sb-modal-acts button{ min-height:46px; font-size:15px; }
+  .sb-toasts{ left:12px; right:12px; bottom:84px; z-index:350; }
+  .sb-toast{ max-width:none; font-size:14.5px; }
 }
 
-/* Casca do celular. A condição repete a do modo fluido (largura OU altura):
-   o mesmo aparelho deitado tem 812px de largura e 375 de altura, e precisa
-   rolar igual. As regras do hub acima ficam de fora de propósito — colapsar
-   colunas numa janela larga e baixa seria errado. */
-@media (max-width:760px), (max-height:520px){
-  /* ── celular: a tela deixa de ser "app de altura fixa" e passa a rolar ──
-     Com a página refluindo, o documento fica mais alto que a janela; prender
-     tudo em 100dvh com overflow:hidden cortaria o texto. Aqui é uma rolagem
-     só, de cima a baixo: documento e, abaixo dele, os comentários. */
-  .sb-share, .sb-standalone{ height:auto; min-height:100dvh; overflow:visible; padding:8px 10px 20px; }
-  .sb-share > .sb-workspace, .sb-standalone > .sb-editor{ flex:none; min-height:0; }
-  .sb-workspace{ display:block; }
-  .sb-workspace > .sb-stage{ margin-bottom:12px; }
-  .sb-side{ max-height:none; }
-  .sb-sidecol > .sb-side, .sb-sidecol{ min-height:0; }
-  body.sb-appmode .admin-main{ overflow:visible; height:auto; display:block; }
-  .sb-editor{ height:auto; min-height:0; }
+/* deitado: o resto da tela também economiza altura */
+@media (max-height:520px){
+  .sb-vis.editando > .sb-cel-topo{ position:static; }
+  .sb-rot-barra{ justify-content:center; padding-top:5px; padding-bottom:5px; }
+  .sb-gav{ max-height:96vh; max-height:96dvh; }
+}
 
-  /* calhas viram barras compactas, sem roubar altura do documento */
-  .sb-rail-l, .sb-rail-r{ padding:4px 0; gap:10px; }
-  .sb-rail-id b{ font-size:13px; }
-  .sb-rail-id span{ font-size:9px; }
-  .sb-rail-logo{ height:16px; }
-  .sb-rail-logo img{ height:16px; }
-  /* alvos de toque: o dedo pede ~44px, não 26 */
-  .sb-verchip{ min-width:44px; height:38px; padding:0 10px; font-size:12px; }
-  .sb-verchip.on{ height:38px; }
-  .sb-gradebtn{ flex-direction:row; gap:6px; padding:9px 12px; min-height:40px; }
-  .sb-counter{ font-size:13px; }
-  .sb-railbtn, .sb-railplus{ min-width:38px; min-height:38px; }
-  /* cabeçalho do editor: as ações quebravam em três linhas e comiam 142px */
-  .sb-ed-head{ gap:8px; padding-bottom:8px; margin-bottom:8px; }
-  .sb-ed-acts{ gap:6px; width:100%; justify-content:flex-start; }
-  .sb-ed-meta{ min-width:0; }
-  .sb-ed-in{ min-width:0; flex:1 1 44%; font-size:12.5px; padding:7px 9px; }
-  .sb-versionchip{ padding:6px 10px; }
-  .sb-versionchip b{ font-size:11.5px; }
+/* lista */
+.sb-so-cel{ display:none; font-style:normal; }
+@media (max-width:760px){
+  .sb-standalone:not(.lendo){ height:auto; min-height:100dvh; overflow:visible; padding:16px 16px 32px; }
+  .sb-standalone > .sb-panel{ overflow:visible; padding:0; }
+  .sb-share-head{ display:grid; grid-template-columns:1fr auto; gap:18px 12px; align-items:center; border:none; padding:0; margin:0 0 12px; }
+  .sb-share-head .sb-share-acts{ grid-column:2; grid-row:1; margin:0; }
+  .sb-share-head .sb-ghostbtn{ min-height:42px; padding:0 14px; border:none; background:none; color:#a3a3ae; font-size:14.5px; margin-right:-14px; }
+  .sb-share-head .sb-share-id{ grid-column:1 / -1; gap:3px; }
+  .sb-share-head .sb-share-id b{ font-size:28px; font-weight:700; line-height:1.15; letter-spacing:-.01em; }
+  .sb-share-head .sb-share-id span{ font-family:inherit; font-size:14px; }
+  .sb-share-head .sb-searchbox{ grid-column:1 / -1; max-width:none; min-height:48px; border-radius:13px; }
+  .sb-searchbox input{ font-size:16px; }
+  .sb-panel-head{ margin-bottom:20px; }
+  .sb-panel-head .btn{ width:100%; min-height:50px; justify-content:center; border-radius:14px; font-size:16px; font-weight:700; box-shadow:none; }
+  .sb-tr.sb-th{ display:none; }
+  .sb-table{ gap:12px; }
+  .sb-tr.sb-row{ grid-template-columns:104px minmax(0,1fr) auto; grid-template-rows:auto 1fr auto; gap:3px 14px; padding:14px; border-radius:18px; align-items:start; }
+  .sb-row > .sb-col-capa{ grid-column:1; grid-row:1 / 3; }
+  .sb-row .sb-capa{ width:104px; height:66px; border-radius:11px; }
+  .sb-row > .sb-c-strong{ grid-column:2 / -1; grid-row:1; font-size:18px; font-weight:700; line-height:1.25; }
+  .sb-row > .sb-col-proj{ display:block; grid-column:2 / -1; grid-row:2; font-size:14px; line-height:1.4; color:#a9a9b4; overflow-wrap:anywhere; }
+  .sb-so-cel{ display:block; }
+  .sb-row > .sb-col-status{ display:block; grid-column:1 / 3; grid-row:3; align-self:center; margin-top:10px; }
+  .sb-row .sb-pill{ font-family:inherit; font-size:12.5px; font-weight:600; letter-spacing:0; text-transform:none; padding:6px 11px; }
+  .sb-row > .sb-acts{ grid-column:3; grid-row:3; margin-top:10px; gap:2px; }
+  .sb-row .sb-ico{ width:44px; height:44px; border:none; background:none; color:#c4c4ce; }
+  .sb-row .sb-capa-x{ display:none; }
+}
+/* aparelhos pequenos */
+@media (max-width:350px){
+  .sb-cel-aba{ width:58px; }
+  .sb-vis-acoes{ gap:6px; padding-left:6px; padding-right:6px; }
+  .sb-vis-bt{ padding:0 10px; font-size:13.5px; }
+  .sb-vis-seg button{ min-width:38px; padding:0 9px; font-size:13.5px; }
+  .sb-item-ed button, .sb-mover{ font-size:13.5px; }
+  .sb-cel-go{ font-size:14.5px; gap:6px; white-space:nowrap; }
+  .sb-tr.sb-row{ grid-template-columns:84px minmax(0,1fr) auto; padding:12px; column-gap:12px; }
+  .sb-row .sb-capa{ width:84px; height:56px; }
+  .sb-row > .sb-acts{ gap:0; }
+  .sb-row .sb-ico{ width:38px; }
+  .sb-row .sb-pill{ padding:6px 9px; font-size:12px; }
 }
 
 /* ── roteiro no celular: reflui, não encolhe ──────────────────────────────────
@@ -4085,18 +4754,35 @@ body.sb-appmode .admin-topbar{ display:none; }
      40px de mesa. Aqui ela solta do palco e toma a tela: ler um documento no
      telefone é uma coisa de tela cheia, e o × fecha. */
   .sb-roteiro{ position:fixed; inset:0; z-index:200; border-radius:0; border:none; }
-  /* documento em cima, comentários embaixo */
   .sb-rot-corpo{ flex-direction:column; }
-  .sb-rot-side{ width:100%; flex:none; max-height:46vh; border-left:none;
-    border-top:1px solid rgba(255,255,255,0.12); }
-  .sb-rot-side-lista{ padding:8px 10px; }
+  /* o painel mora numa gaveta: perde a moldura de coluna */
+  .sb-rot-side{ width:100%; flex:1; border:none; background:none; }
+  .sb-gav .sb-rot-side-top{ display:none; }
+  .sb-gav .sb-rot-side-sel{ padding:0 0 10px; font-size:14.5px; border:none; }
+  .sb-gav .sb-rot-side-sel b{ font-size:16px; letter-spacing:0; }
+  .sb-gav .sb-rot-side-sel button{ font-size:14px; min-height:40px; }
+  .sb-gav .sb-rot-side-lista{ flex:1 0 auto; overflow:visible; padding:0; gap:10px; }
+  .sb-gav .sb-rot-cmt{ padding:14px; border-radius:14px; }
+  .sb-gav .sb-rot-cmt-top b{ font-size:13px; letter-spacing:.02em; }
+  .sb-gav .sb-rot-cmt-orig, .sb-gav .sb-rot-cmt-nov{ font-size:12px; letter-spacing:0; }
+  .sb-gav .sb-rot-cmt-txt{ font-size:15.5px; }
+  .sb-gav .sb-rot-cmt-pe, .sb-gav .sb-rot-pend{ font-size:12.5px; }
+  .sb-gav .sb-rot-vazio{ font-size:15px; }
+  /* sem cena escolhida não há o que comentar: o campo só ocupava espaço */
+  .sb-gav .sb-rot-side-novo:has(textarea:disabled){ display:none; }
+  .sb-gav .sb-rot-side-novo{ padding:16px 0 0; border:none; gap:10px; }
+  .sb-gav .sb-rot-side-acts{ padding:16px 0 0; margin-top:16px; gap:10px; }
+  .sb-gav .sb-rot-side-acts .sb-ghostbtn, .sb-gav .sb-rot-side-acts .sb-okbtn{ width:100%; min-height:48px; justify-content:center; border-radius:13px; font-size:15.5px; font-weight:700; }
+  .sb-gav .sb-vernote{ font-family:inherit; font-size:13px; text-align:left; background:none; border:none; padding:0; }
 
-  /* cabeçalho: alvos de toque de ~40px e sem texto que não cabe */
-  .sb-rot-head{ padding:8px 10px; gap:8px; }
+  /* cabeçalho em duas linhas: título e fechar; embaixo, as ações com nome */
+  .sb-rot-head{ position:relative; display:block; padding:14px 16px 12px; }
+  .sb-rot-tit b{ font-size:19px; }
   .sb-rot-tit span{ display:none; }
-  .sb-rot-acts{ gap:5px; }
-  .sb-rot-btn{ padding:9px 10px; min-height:38px; }
-  .sb-rot-btn .sb-rot-btn-txt{ display:none; }
+  .sb-rot-acts{ display:grid; grid-template-columns:1.3fr .7fr 1.2fr; gap:8px; margin-top:14px; }
+  .sb-rot-erro{ grid-column:1 / -1; font-size:13.5px; }
+  .sb-rot-btn{ min-height:44px; padding:0 8px; justify-content:center; border-radius:12px; font-size:14px; font-weight:600; white-space:nowrap; }
+  .sb-rot-btn.fechar{ position:absolute; right:6px; top:4px; width:44px; padding:0; border:none; background:none; font-size:26px; font-weight:400; }
 
   .sb-rot-mesa{ padding:12px 0 24px; gap:14px; }
   /* a folha deixa de ser A4 em miniatura */
@@ -4118,13 +4804,16 @@ body.sb-appmode .admin-topbar{ display:none; }
   .sb-roteiro .sb-rot-tab tr > td:first-child { border-top:1px solid #999; }
   /* empilhado, cada bloco precisa dizer o que é — no papel isso vinha do
      cabeçalho de colunas, que aqui não existe mais */
-  .sb-roteiro .sb-rot-tab tbody td::before { display:block; font-size:8.5px; letter-spacing:.16em;
-    color:#888; margin-bottom:4px; }
+  .sb-roteiro .sb-rot-tab tbody td::before { display:block; font-size:12px; font-weight:600; letter-spacing:.02em;
+    color:#777782; margin-bottom:4px; }
   .sb-roteiro .sb-rot-tab tbody td:first-child::before { content:"VÍDEO"; }
   .sb-roteiro .sb-rot-tab tbody td:last-child::before { content:"ÁUDIO"; }
   /* a cópia invisível de "CENA NN" existia só para alinhar duas colunas */
   .sb-roteiro .sb-rot-cena-n.vazia { display:none; }
-  .sb-roteiro .sb-rot-cena-n { font-size:12px; }
+  .sb-roteiro .sb-rot-cena-n { font-size:16px; letter-spacing:.02em; font-weight:700; }
+  .sb-roteiro .sb-folha .sb-rot-tab td { font-size:15px; line-height:1.55; padding:14px; }
+  .sb-roteiro .sb-folha .sb-rot-campo-val { font-size:16px; }
+  .sb-roteiro .sb-folha .sb-rot-campo-lbl { font-size:12px; letter-spacing:.02em; }
   .sb-roteiro .sb-rot-add { padding:14px; }
 }
 `;
