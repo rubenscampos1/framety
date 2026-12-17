@@ -1996,6 +1996,11 @@ function sbAssets(sb) {
     if (pg.type === 'scene') {
       push(pg.imageUrl, pg.imagePublicId);
       for (const h of pg.imageHistory || []) push(h.url, h.publicId);
+      // Segunda imagem do compare: sai junto mesmo com a opção desligada.
+      if (pg.image2) {
+        push(pg.image2.url, pg.image2.publicId);
+        for (const h of pg.image2.history || []) push(h.url, h.publicId);
+      }
     }
     if (pg.type === 'assets') for (const it of pg.items || []) {
       push(it.url, it.publicId);

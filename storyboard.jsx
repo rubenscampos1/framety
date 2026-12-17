@@ -103,9 +103,40 @@ const sbSlotAt = (slot, v) => {
   return pick;
 };
 
+/* ── Opções da cena: textos e compare ────────────────────────────────────────
+   Duas chaves independentes por cena, gravadas na própria página:
+
+   • `textos`  — os campos LOCUÇÃO / VISUAL / SFX. Só `false` desliga: cena
+                 antiga não tem o campo e continua com os textos.
+   • `compare` — a cena ganha uma segunda imagem (`image2`, uma faixa com versões
+                 iguais às da primeira). `compareMode` diz como as duas aparecem:
+                 "slider" (a 2 por cima da 1, revelando) ou "pilha" (uma embaixo
+                 da outra).
+
+   Desligar não apaga nada: o texto e a imagem 2 voltam ao religar.            */
+const sbTemTextos  = (page) => page.textos !== false;
+/* Cada campo também tem a sua chave, em `campos`. A regra é a mesma: só `false`
+   esconde. `textos` continua sendo a chave geral, por cima das três. */
+const SB_CAMPOS = [
+  { k: "locucao", nome: "Locução", rotulo: "LOCUÇÃO EM OFF:", ico: "🎙", ph: "texto da locução" },
+  { k: "visual",  nome: "Visual",  rotulo: "VISUAL:",         ico: "🎬", ph: "descrição do visual" },
+  { k: "sfx",     nome: "SFX",     rotulo: "SFX:",            ico: "🔊", ph: "trilha e efeitos" },
+];
+const sbCampoLigado = (page, k) => sbTemTextos(page) && (page.campos || {})[k] !== false;
+const sbEhPilha    = (page) => page.compareMode === "pilha";
+const sbImage2Slot = (page) => ({ url: "", publicId: "", version: 1, since: null, history: [], ...(page.image2 || {}) });
+/* Cena nova continua no formato da cena anterior, para montar uma sequência de
+   comparações sem religar a opção a cada página. */
+const sbOpcoesCena = (p) => (p
+  ? { textos: sbTemTextos(p), campos: { ...(p.campos || {}) }, compare: !!p.compare, compareMode: sbEhPilha(p) ? "pilha" : "slider" }
+  : {});
+
 const sbPageSlots = (page) => {
   if (!page) return [];
-  if (page.type === "scene")  return [sbSceneSlot(page)];
+  if (page.type === "scene") {
+    const dois = sbImage2Slot(page);
+    return page.compare && (dois.url || dois.history.length) ? [sbSceneSlot(page), dois] : [sbSceneSlot(page)];
+  }
   if (page.type === "assets") return page.items || [];
   return [];
 };
@@ -198,7 +229,9 @@ const sbPageAtVersion = (page, v) => {
   if (v == null || !page) return page;
   if (page.type === "scene") {
     const pick = sbSlotAt(sbSceneSlot(page), v);
-    return { ...page, imageUrl: pick?.url || "", imagePublicId: pick?.publicId || "" };
+    const dois = page.image2 ? sbSlotAt(sbImage2Slot(page), v) : null;
+    return { ...page, imageUrl: pick?.url || "", imagePublicId: pick?.publicId || "",
+             ...(page.image2 ? { image2: { ...page.image2, url: dois?.url || "", publicId: dois?.publicId || "" } } : {}) };
   }
   if (page.type === "assets") {
     return { ...page, items: (page.items || []).map((it) => {
@@ -438,19 +471,19 @@ const SBDisclaimer = ({ page, editable, onChange, pageNo, total }) => (
    Só reage a arquivo: arrastar um texto ou um link não abre nada.             */
 const sbTemArquivo = (e) => Array.from((e.dataTransfer && e.dataTransfer.types) || []).includes("Files");
 
-const useSoltaImagem = (ativo, aoSoltar) => {
+const useSoltaImagem = (ativo, aoSoltar, aoMover = null) => {
   const [sobre, setSobre] = React.useState(false);
   const prof = React.useRef(0);
   const handlers = ativo ? {
     onDragEnter: (e) => { if (!sbTemArquivo(e)) return; e.preventDefault(); e.stopPropagation(); prof.current++; setSobre(true); },
-    onDragOver:  (e) => { if (!sbTemArquivo(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = "copy"; },
+    onDragOver:  (e) => { if (!sbTemArquivo(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = "copy"; if (aoMover) aoMover(e); },
     onDragLeave: (e) => { if (!sbTemArquivo(e)) return; e.stopPropagation(); prof.current = Math.max(0, prof.current - 1); if (!prof.current) setSobre(false); },
     onDrop: (e) => {
       if (!sbTemArquivo(e)) return;
       e.preventDefault(); e.stopPropagation();
       prof.current = 0; setSobre(false);
       const f = e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f) aoSoltar(f);
+      if (f) aoSoltar(f, e, Array.from(e.dataTransfer.files));
     },
   } : {};
   return { sobre, handlers };
@@ -555,8 +588,141 @@ const SBAssets = ({ page, editable, onChange, onPickImage, onDropImage, onUndoIm
   );
 };
 
-const SBScene = ({ page, sceneNo, editable, onChange, onPickImage, onDropImage, onUndoImage, onDropFile, pageNo, total }) => {
+/* ───────────────────────── Compare: duas imagens na cena ─────────────────────
+   No modo slider a imagem 2 ocupa a moldura inteira e a 1 fica embaixo dela;
+   arrastar para a direita vai revelando a 1. No modo pilha as duas aparecem
+   inteiras, uma embaixo da outra.
+
+   A posição vive só na tela: cada pessoa arrasta a sua, nada é gravado. O PDF
+   não tem como arrastar, então a exportação troca a classe para `pilha` na
+   cópia que rasteriza (ver sbPrepararCompare).                                */
+const SBCompare = ({ um, dois, pilha, sceneNo, ativa }) => {
+  const ref = React.useRef(null);
+  const [pos, setPos] = React.useState(50);         // 0 = só a imagem 2; 100 = só a 1
+  const arrastando = React.useRef(false);
+
+  /* Abre sempre no meio: com metade de cada uma à vista, fica claro de cara que
+     é uma comparação. As páginas ficam todas montadas, então é preciso voltar ao
+     meio a cada vez que a cena entra na tela — ou que uma das imagens muda. */
+  React.useEffect(() => { if (ativa) setPos(50); }, [ativa, um, dois, pilha]);
+
+  const ir = (v) => setPos(Math.min(100, Math.max(0, v)));
+  /* getBoundingClientRect já vem com a escala da folha, e aqui só interessa a
+     proporção — funciona igual em qualquer tamanho de tela. */
+  const mover = (e) => {
+    const r = ref.current.getBoundingClientRect();
+    if (r.width) ir(((e.clientX - r.left) / r.width) * 100);
+  };
+  const gestos = pilha ? {} : {
+    onPointerDown: (e) => {
+      if (e.button) return;
+      arrastando.current = true;
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* ponteiro já solto */ }
+      mover(e);
+    },
+    onPointerMove: (e) => { if (arrastando.current) mover(e); },
+    onPointerUp: () => { arrastando.current = false; },
+    onPointerCancel: () => { arrastando.current = false; },
+  };
+  /* stopPropagation: as setas também viram a página do documento. */
+  const teclas = (e) => {
+    const alvo = { ArrowRight: pos + 5, ArrowLeft: pos - 5, Home: 0, End: 100 }[e.key];
+    if (alvo === undefined) return;
+    e.preventDefault(); e.stopPropagation(); ir(alvo);
+  };
+
+  return (
+    <div className={`sb-cmp ${pilha ? "pilha" : "slider"}`} ref={ref} {...gestos}>
+      <div className="sb-cmp-lado um">
+        <img className="sb-inteira" src={um} alt={`Cena ${sbPad(sceneNo)}, imagem 1`} draggable={false} />
+        <span className="sb-cmp-tag" style={pilha ? undefined : { opacity: pos > 14 ? 1 : 0 }}>Imagem 1</span>
+      </div>
+      <div className="sb-cmp-lado dois" style={pilha ? undefined : { clipPath: `inset(0 0 0 ${pos}%)` }}>
+        <img className="sb-inteira" src={dois} alt={`Cena ${sbPad(sceneNo)}, imagem 2`} draggable={false} />
+        <span className="sb-cmp-tag" style={pilha ? undefined : { opacity: pos < 86 ? 1 : 0 }}>Imagem 2</span>
+      </div>
+      {!pilha && (
+        <React.Fragment>
+          <span className="sb-cmp-linha" style={{ left: `${pos}%` }} />
+          <button type="button" className="sb-cmp-pega" role="slider" aria-label="Revelar a imagem 1"
+            aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pos)}
+            style={{ left: `clamp(34px, ${pos}%, calc(100% - 34px))` }} onKeyDown={teclas}>
+            <span aria-hidden="true">‹ ›</span>
+          </button>
+        </React.Fragment>
+      )}
+    </div>
+  );
+};
+
+/* Slider ou pilha. Na edição muda o formato gravado na cena; fora dela, só o
+   que aquela pessoa está vendo. */
+const SBModoCompare = ({ pilha, onModo }) => (
+  <span className="sb-opc-seg" role="group" aria-label="Como ver a comparação">
+    <button type="button" className={pilha ? "" : "on"} aria-pressed={!pilha} onClick={() => onModo("slider")}>Slider</button>
+    <button type="button" className={pilha ? "on" : ""} aria-pressed={pilha} onClick={() => onModo("pilha")}>Uma embaixo da outra</button>
+  </span>
+);
+
+/* Chaves da cena, só na edição. Ligar o compare recolhe os textos, que é o uso
+   de sempre; quem quiser os dois juntos religa os textos em seguida. */
+const SBSceneOpcoes = ({ page, onChange }) => {
+  const textos = sbTemTextos(page);
+  /* Desligar o último campo é desligar os textos. As três chaves voltam ligadas,
+     senão religar "Textos" abriria uma caixa sem nenhum campo. */
+  const trocarCampo = (k) => {
+    const campos = { ...(page.campos || {}), [k]: !sbCampoLigado(page, k) };
+    const sobrou = SB_CAMPOS.some((c) => campos[c.k] !== false);
+    onChange(sobrou ? { ...page, campos } : { ...page, textos: false, campos: {} });
+  };
+  return (
+    <div className="sb-opc">
+      <button type="button" className={`sb-opc-ch ${textos ? "on" : ""}`} aria-pressed={textos}
+        title={textos ? "Esconder todos os textos desta cena (eles ficam guardados)" : "Mostrar os textos nesta cena"}
+        onClick={() => onChange({ ...page, textos: !textos })}><i />Textos</button>
+      {textos && (
+        <span className="sb-opc-campos" role="group" aria-label="Campos de texto">
+          {SB_CAMPOS.map((c) => {
+            const on = sbCampoLigado(page, c.k);
+            return (
+              <button key={c.k} type="button" className={on ? "on" : ""} aria-pressed={on}
+                title={on ? `Esconder ${c.nome} nesta cena (o texto fica guardado)` : `Mostrar ${c.nome} nesta cena`}
+                onClick={() => trocarCampo(c.k)}>{c.nome}</button>
+            );
+          })}
+        </span>
+      )}
+      <button type="button" className={`sb-opc-ch ${page.compare ? "on" : ""}`} aria-pressed={!!page.compare}
+        title={page.compare ? "Voltar a uma imagem só (a imagem 2 fica guardada)" : "Comparar duas imagens nesta cena"}
+        onClick={() => onChange({ ...page, compare: !page.compare, textos: !!page.compare })}><i />Compare</button>
+      {page.compare && <SBModoCompare pilha={sbEhPilha(page)} onModo={(m) => onChange({ ...page, compareMode: m })} />}
+    </div>
+  );
+};
+
+const SBScene = ({ page, sceneNo, ativa = true, editable, onChange, onPickImage, onDropImage, onUndoImage, onDropFile, pageNo, total }) => {
   const slot = sbSceneSlot(page);
+  const dois = sbImage2Slot(page);
+  const compare = !!page.compare;
+  const textos = sbTemTextos(page);
+  /* Quem só visualiza também alterna o modo. A escolha vive na tela dele: abre
+     como a produção deixou e não muda nada para os outros. */
+  const [modoVisto, setModoVisto] = React.useState(null);
+  const pilha = !editable && modoVisto ? modoVisto === "pilha" : sbEhPilha(page);
+  const par = compare && !!slot.url && !!dois.url;      // as duas já chegaram
+  const unica = slot.url || (compare ? dois.url : "");  // só uma delas (ou sem compare)
+
+  /* Com as duas no lugar, o que decide qual será trocada é ONDE se solta: na
+     metade da esquerda/de cima a 1, na outra a 2. Antes disso a imagem vai
+     sempre para a vaga que falta. */
+  const [lado, setLado] = React.useState(0);
+  const moldura = React.useRef(null);
+  const ladoDe = (e) => {
+    const r = moldura.current.getBoundingClientRect();
+    return (pilha ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width) < 0.5 ? 0 : 1;
+  };
+  const vaga = !compare || !slot.url ? 0 : !dois.url ? 1 : lado;
+
   /* A folha inteira aceita o arquivo, não só o retângulo da imagem: quem arrasta
      mira "a página", e obrigar a acertar a moldura é atrito à toa. */
   /* A zona segue ativa mesmo no teto de rodadas: assim o arraste consegue
@@ -564,14 +730,27 @@ const SBScene = ({ page, sceneNo, editable, onChange, onPickImage, onDropImage, 
      Desligada, o arquivo simplesmente não fazia nada e ninguém entendia por quê.
      Quem recusa o envio é o `enviarImagem`, que já explica no toast. */
   const podeSoltar = editable;
-  /* A cena tem uma vaga só — o índice vai indefinido, como no botão. */
-  const { sobre, handlers } = useSoltaImagem(podeSoltar, (f) => onDropFile(undefined, f));
-  const aviso = sbAvisoSolta(slot);
+  const { sobre, handlers } = useSoltaImagem(podeSoltar, (f, e, todos) => {
+    if (par) return onDropFile(ladoDe(e), f);
+    /* Soltou as duas de uma vez numa cena vazia: entram na ordem, 1 e 2. */
+    if (compare && !slot.url && !dois.url && todos.length > 1) return onDropFile([0, 1], todos.slice(0, 2));
+    onDropFile(vaga, f);
+  }, par ? (e) => setLado(ladoDe(e)) : null);
+  const aviso = sbAvisoSolta(vaga ? dois : slot);
+  const ferramentas = (n, s) => (
+    <div className="sb-cmp-tools" key={n}>
+      {compare && <b>Imagem {n + 1}</b>}
+      <SBSlotTools slot={s} onPick={() => onPickImage(n)} onUndo={() => onUndoImage(n)} onDrop={() => onDropImage(n)} />
+    </div>
+  );
+
   return (
-  <div className={`sb-p sb-p-scene ${sobre ? "soltando" : ""}`} {...handlers}>
-    <div className={`sb-scene-img ${page.imageUrl ? "" : "empty"}`}>
-      {page.imageUrl ? (
-        <img src={page.imageUrl} alt={`Cena ${sbPad(sceneNo)}`} />
+  <div className={`sb-p sb-p-scene ${textos ? "" : "semtexto"} ${sobre ? "soltando" : ""}`} {...handlers}>
+    <div className={`sb-scene-img ${unica ? "" : "empty"} ${par && pilha ? "empilhada" : ""}`} ref={moldura}>
+      {par ? (
+        <SBCompare um={slot.url} dois={dois.url} pilha={pilha} sceneNo={sceneNo} ativa={ativa} />
+      ) : unica ? (
+        <img className={compare || !textos ? "sb-inteira" : ""} src={unica} alt={`Cena ${sbPad(sceneNo)}`} draggable={false} />
       ) : (
         /* Sem imagem: fundo preto com a descrição do que entra no trecho. */
         <SBText className="sb-scene-ph" editable={editable} value={page.placeholder}
@@ -579,43 +758,44 @@ const SBScene = ({ page, sceneNo, editable, onChange, onPickImage, onDropImage, 
           onChange={(t) => onChange({ ...page, placeholder: t })} />
       )}
       {editable && (
-        <div className="sb-scene-tools">
-          <SBSlotTools slot={slot} onPick={onPickImage} onUndo={onUndoImage} onDrop={onDropImage} />
+        <div className={`sb-scene-tools ${compare ? "duas" : ""}`}>
+          {ferramentas(0, slot)}
+          {compare && ferramentas(1, dois)}
         </div>
       )}
-      {sobre && <div className={`sb-solta-aviso ${aviso.tom}`}>{aviso.texto}</div>}
+      {editable && compare && !par && !sobre && (
+        <div className="sb-cmp-falta">
+          {slot.url ? "Arraste ou cole (Ctrl+V) a imagem 2 para comparar"
+            : dois.url ? "Arraste ou cole (Ctrl+V) a imagem 1 para comparar"
+            : "Arraste ou cole (Ctrl+V) a imagem 1 e depois a imagem 2"}
+        </div>
+      )}
+      {sobre && par && <div className={`sb-cmp-zona ${pilha ? "pilha" : ""} l${lado}`} />}
+      {sobre && (
+        <div className={`sb-solta-aviso ${aviso.tom}`}>
+          {compare && <b>Imagem {vaga + 1}: </b>}{aviso.texto}
+        </div>
+      )}
       <SBPageNo n={pageNo} total={total} light />
     </div>
 
     <div className="sb-scene-box">
       <h3 className="sb-scene-title">CENA {sbPad(sceneNo)}</h3>
+      {editable && <SBSceneOpcoes page={page} onChange={onChange} />}
+      {!editable && par && (
+        <div className="sb-opc"><SBModoCompare pilha={pilha} onModo={setModoVisto} /></div>
+      )}
 
-      <div className="sb-field">
-        <span className="sb-field-lbl">LOCUÇÃO EM OFF:</span>
-        <div className="sb-field-row">
-          <span className="sb-field-ico">🎙</span>
-          <SBText className="sb-field-val" editable={editable} value={page.locucao}
-            placeholder="texto da locução" onChange={(t) => onChange({ ...page, locucao: t })} />
+      {SB_CAMPOS.filter((c) => sbCampoLigado(page, c.k)).map((c) => (
+        <div className="sb-field" key={c.k}>
+          <span className="sb-field-lbl">{c.rotulo}</span>
+          <div className="sb-field-row">
+            <span className="sb-field-ico">{c.ico}</span>
+            <SBText className="sb-field-val" editable={editable} value={page[c.k]}
+              placeholder={c.ph} onChange={(t) => onChange({ ...page, [c.k]: t })} />
+          </div>
         </div>
-      </div>
-
-      <div className="sb-field">
-        <span className="sb-field-lbl">VISUAL:</span>
-        <div className="sb-field-row">
-          <span className="sb-field-ico">🎬</span>
-          <SBText className="sb-field-val" editable={editable} value={page.visual}
-            placeholder="descrição do visual" onChange={(t) => onChange({ ...page, visual: t })} />
-        </div>
-      </div>
-
-      <div className="sb-field">
-        <span className="sb-field-lbl">SFX:</span>
-        <div className="sb-field-row">
-          <span className="sb-field-ico">🔊</span>
-          <SBText className="sb-field-val" editable={editable} value={page.sfx}
-            placeholder="trilha e efeitos" onChange={(t) => onChange({ ...page, sfx: t })} />
-        </div>
-      </div>
+      ))}
 
       <img className="sb-logo-sm" src="/dual_logo_dark.svg" alt="" />
     </div>
@@ -631,7 +811,7 @@ const SBEnd = ({ pageNo, total }) => (
 );
 
 /* ─────────────────────── Uma página + sua moldura/escala ───────────────────── */
-const SBPage = ({ sb, page: real, index, scale, fluido = false, editable, viewVersion, onChange, onPickImage, onDropImage, onUndoImage, onDropFile }) => {
+const SBPage = ({ sb, page: real, index, scale, ativa = true, fluido = false, editable, viewVersion, onChange, onPickImage, onDropImage, onUndoImage, onDropFile }) => {
   const total = sb.pages.length;
   /* Olhando uma versão anterior: as imagens vêm do histórico e a página fica
      só de leitura — editar sempre acontece sobre o documento de agora. */
@@ -643,7 +823,7 @@ const SBPage = ({ sb, page: real, index, scale, fluido = false, editable, viewVe
   else if (page.type === "disclaimer") inner = <SBDisclaimer {...common} />;
   else if (page.type === "assets")     inner = <SBAssets {...common} />;
   else if (page.type === "end")        inner = <SBEnd pageNo={index + 1} total={total} />;
-  else inner = <SBScene {...common} sceneNo={sbSceneIndex(sb.pages, page.id)} />;
+  else inner = <SBScene {...common} ativa={ativa} sceneNo={sbSceneIndex(sb.pages, page.id)} />;
 
   /* Fluido: sem tamanho fixo e sem `scale`. A classe fica no wrapper, e é ela
      que o CSS usa para refluir a página. A exportação em PDF clona o `.sb-p`
@@ -767,8 +947,19 @@ const sbRotColuna = (blocos, largura) => {
   return out;
 };
 
+/* Cenas que entram no roteiro, com o número que têm no storyboard. Com os
+   textos desligados a cena sai daqui — mas as outras não são renumeradas, senão
+   a "CENA 03" do roteiro seria outra cena na folha. */
+const sbCenasDoRoteiro = (sb) =>
+  (sb.pages || []).filter((p) => p.type === "scene")
+    .map((c, i) => ({ c, n: i + 1 })).filter(({ c }) => sbTemTextos(c))
+    /* Campo desligado na cena também não aparece aqui. É só a leitura: o texto
+       segue guardado na página. */
+    .map(({ c, n }) => ({ n, c: { ...c, ...Object.fromEntries(
+      SB_CAMPOS.filter((f) => !sbCampoLigado(c, f.k)).map((f) => [f.k, ""])) } }));
+
 const sbRoteiroTexto = (sb) => {
-  const cenas = (sb.pages || []).filter((p) => p.type === "scene");
+  const cenas = sbCenasDoRoteiro(sb);
   const out = [];
 
   const titulo = [sb.cliente, sb.produto, sb.projeto].filter(Boolean).join(" · ").toUpperCase();
@@ -779,11 +970,11 @@ const sbRoteiroTexto = (sb) => {
   out.push("");
 
   if (!cenas.length) {
-    out.push("(este storyboard ainda não tem cenas)");
+    out.push("(este storyboard ainda não tem cenas com texto)");
     return out.join("\n");
   }
 
-  cenas.forEach((c, i) => {
+  cenas.forEach(({ c, n }) => {
     /* VISUAL é a descrição do plano. O `placeholder` só existe enquanto a cena
        não tem imagem, e descreve o que vai aparecer ali — é informação de
        vídeo também, então entra; some sozinho quando a imagem chega. */
@@ -799,7 +990,7 @@ const sbRoteiroTexto = (sb) => {
     const colA = sbRotColuna(audio, SB_ROT_A);
 
     out.push(sbRotCheia());
-    out.push("CENA " + sbPad(i + 1));
+    out.push("CENA " + sbPad(n));
     out.push(sbRotRegua("┬"));
     out.push(sbRotLinha("VÍDEO", "ÁUDIO"));
     out.push(sbRotRegua("┼"));
@@ -850,7 +1041,7 @@ const SB_A4_VAO = -1;
    coluna é uma só, e vive em `sbRoteiroCenas`: o texto de colar e a folha
    impressa nunca discordam porque leem daqui. */
 const sbRoteiroCenas = (sb) =>
-  (sb.pages || []).filter((p) => p.type === "scene").map((c, i) => {
+  sbCenasDoRoteiro(sb).map(({ c, n }) => {
     const video = [];
     if (c.visual) video.push({ txt: c.visual });
     if (c.placeholder && c.placeholder.trim() !== (c.visual || "").trim()) video.push({ txt: c.placeholder });
@@ -861,10 +1052,11 @@ const sbRoteiroCenas = (sb) =>
     // o que faz o comentário escrito aqui aparecer na cena lá no deck, e é por
     // ele que a edição volta para a página certa do storyboard.
     return {
-      id: c.id, n: i + 1, video, audio,
+      id: c.id, n, video, audio,
       // cru: o que a edição escreve de volta, campo a campo
       visual: c.visual || "", placeholder: c.placeholder || "",
       locucao: c.locucao || "", sfx: c.sfx || "", temImagem: !!c.imageUrl,
+      liga: Object.fromEntries(SB_CAMPOS.map((f) => [f.k, sbCampoLigado(c, f.k)])),
     };
   });
 
@@ -911,7 +1103,7 @@ const SBRotCena = ({ cena, sel = false, nComentarios = 0, onSel = null, editar =
               </span>
               {editar ? (
                 <>
-                  {campo("visual", "VISUAL", "descrição do visual")}
+                  {cena.liga.visual && campo("visual", "VISUAL", "descrição do visual")}
                   {/* A descrição só existe enquanto a cena não tem imagem — é o
                       que vai no lugar dela. Com foto, some daqui e da folha. */}
                   {!cena.temImagem && campo("placeholder", "SEM IMAGEM", "o que vai aparecer nesta cena")}
@@ -927,8 +1119,8 @@ const SBRotCena = ({ cena, sel = false, nComentarios = 0, onSel = null, editar =
               <span className="sb-rot-cena-n vazia" aria-hidden="true">CENA {sbPad(cena.n)}</span>
               {editar ? (
                 <>
-                  {campo("locucao", "LOC", "texto da locução")}
-                  {campo("sfx", "SFX", "trilha e efeitos")}
+                  {cena.liga.locucao && campo("locucao", "LOC", "texto da locução")}
+                  {cena.liga.sfx && campo("sfx", "SFX", "trilha e efeitos")}
                 </>
               ) : cena.audio.length
                 ? cena.audio.map((b, i) => <p key={i}><b>{b.rot}:</b> {b.txt}</p>)
@@ -1486,7 +1678,7 @@ const SBDeck = ({ sb, editable, current, setCurrent, onChangePage, onAddPage, on
             {pages.map((p, i) => (
               <div className={`sb-slide ${grade && i === current ? "atual" : ""}`} key={p.id}
                 aria-hidden={!grade && i !== current}>
-                <SBPage sb={sb} page={p} index={i} scale={grade ? gradeScale : scale} fluido={fluido}
+                <SBPage sb={sb} page={p} index={i} scale={grade ? gradeScale : scale} fluido={fluido} ativa={i === current}
                   editable={editable && !grade}
                   viewVersion={i === current ? viewVersion : null}
                   onChange={(np) => onChangePage(i, np)}
@@ -1583,7 +1775,9 @@ const SBDeck = ({ sb, editable, current, setCurrent, onChangePage, onAddPage, on
                deixa você já nela para preencher. */
             let pos = -1;
             pages.forEach((p, i) => { if (p.type === "scene") pos = i + 1; });
-            onAddPage(pos < 0 ? SB_LOCKED_HEAD : pos, "scene");
+            /* Nasce com os textos ligados: herdar "sem textos" da cena anterior
+               criaria uma cena que não aparece no roteiro de onde foi pedida. */
+            onAddPage(pos < 0 ? SB_LOCKED_HEAD : pos, "scene", { textos: true });
           }} />
       )}
     </div>
@@ -1680,6 +1874,27 @@ const sbWaitImages = (root) => Promise.all(
     img.complete && img.naturalWidth
       ? Promise.resolve()
       : new Promise((r) => { img.onload = r; img.onerror = r; })));
+
+/* Acerta a cópia da página para o papel. O slider vira pilha, porque no papel
+   não há o que arrastar e as duas imagens precisam aparecer. E o html2canvas
+   ignora `object-fit`: sem medida explícita a imagem sairia esticada para o
+   formato da moldura. Roda com a cópia já no palco, depois das imagens. */
+const sbPrepararCompare = (copy) => {
+  copy.querySelectorAll(".sb-opc").forEach((x) => x.remove());   // botão não vai para o papel
+  copy.querySelectorAll(".sb-cmp.slider").forEach((c) => {
+    c.classList.replace("slider", "pilha");
+    c.querySelectorAll(".sb-cmp-linha, .sb-cmp-pega").forEach((x) => x.remove());
+    c.querySelectorAll(".sb-cmp-lado, .sb-cmp-tag").forEach((x) => x.removeAttribute("style"));
+  });
+  copy.querySelectorAll("img.sb-inteira").forEach((img) => {
+    const W = img.parentElement.clientWidth, H = img.parentElement.clientHeight;
+    if (!img.naturalWidth || !img.naturalHeight || !W || !H) return;
+    const k = Math.min(W / img.naturalWidth, H / img.naturalHeight);
+    const w = img.naturalWidth * k, h = img.naturalHeight * k;
+    Object.assign(img.style, { position: "absolute", objectFit: "fill",
+      width: w + "px", height: h + "px", left: (W - w) / 2 + "px", top: (H - h) / 2 + "px" });
+  });
+};
 
 /* Coluna de comentários à direita da página, na versão "com comentários".
    Desenhada em vetor pelo jsPDF (não rasterizada), então o texto sai
@@ -1805,6 +2020,7 @@ async function sbExportPDF(sb, { withComments, onProgress = () => {} }) {
       const copy = nodes[i].querySelector(".sb-p").cloneNode(true);
       stage.replaceChildren(copy);
       await sbWaitImages(stage);
+      sbPrepararCompare(copy);
 
       const canvas = await window.html2canvas(copy, {
         backgroundColor: "#ffffff", scale: 2, useCORS: true,
@@ -2042,7 +2258,17 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
     return () => document.body.classList.remove("sb-appmode");
   }, []);
 
-  const patch = (p) => { digitouEm.current = Date.now(); setSb((s) => ({ ...s, ...p })); setDirty(true); };
+  /* O documento de agora, legível também por quem começou antes: um envio de
+     imagem leva segundos, e aplicá-lo sobre o `sb` de quando ele começou
+     apagaria o que foi digitado (ou a outra imagem colada) nesse meio-tempo. */
+  const sbRef = React.useRef(sb);
+  sbRef.current = sb;
+  const patch = (p) => {
+    digitouEm.current = Date.now();
+    const novo = { ...sbRef.current, ...p };
+    sbRef.current = novo;
+    setSb(novo); setDirty(true);
+  };
 
   const save = async ({ silent = false } = {}) => {
     setSaving(true);
@@ -2052,12 +2278,21 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
        digitação, e era esse piscar que dava a impressão de estar salvando sem
        parar. */
     if (!silent) setSalvandoVisivel(true);
+    const enviado = sbRef.current;
     try {
-      const saved = await window.API.updateStoryboard(sb.id, {
-        cliente: sb.cliente, projeto: sb.projeto, categoria: sb.categoria,
-        produto: sb.produto, pages: sb.pages,
+      const saved = await window.API.updateStoryboard(enviado.id, {
+        cliente: enviado.cliente, projeto: enviado.projeto, categoria: enviado.categoria,
+        produto: enviado.produto, pages: enviado.pages,
       });
-      setSb(saved); onPatch(saved); setDirty(false);
+      const agora = sbRef.current;
+      if (agora === enviado) { setSb(saved); setDirty(false); }
+      else {
+        /* Mudou enquanto gravava: fica o que está na tela, e continua pendente
+           para a próxima gravação automática levar. */
+        setSb({ ...saved, cliente: agora.cliente, projeto: agora.projeto,
+                categoria: agora.categoria, produto: agora.produto, pages: agora.pages });
+      }
+      onPatch(saved);
       if (!silent) addToast("Storyboard salvo.", "success");
       return true;
     } catch (e) { addToast(e.error || "Não foi possível salvar.", "error"); return false; }
@@ -2107,14 +2342,16 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
     setEditing(false);
   };
 
-  const changePage = (i, page) => patch({ pages: sb.pages.map((p, k) => (k === i ? page : p)) });
+  const changePage = (i, page) => patch({ pages: sbRef.current.pages.map((p, k) => (k === i ? page : p)) });
 
-  const addPage = (at, type) => {
+  const addPage = (at, type, opcoes = null) => {
+    const anterior = sb.pages.slice(0, at).reverse().find((p) => p.type === "scene");
     const page = type === "assets"
       ? { id: sbUid("pg_"), type: "assets", title: "ASSETS", items: [] }
       : type === "disclaimer"
         ? { id: sbUid("pg_"), type: "disclaimer", text: SB_DISCLAIMER_DEFAULT }
-        : { id: sbUid("pg_"), type: "scene", imageUrl: "", imagePublicId: "", imageVersion: 1, imageSince: null, imageHistory: [], placeholder: "", locucao: "", visual: "", sfx: "" };
+        : { id: sbUid("pg_"), type: "scene", imageUrl: "", imagePublicId: "", imageVersion: 1, imageSince: null, imageHistory: [], placeholder: "", locucao: "", visual: "", sfx: "",
+            ...(opcoes || sbOpcoesCena(anterior)) };
     const pages = [...sb.pages];
     pages.splice(at, 0, page);
     patch({ pages });
@@ -2130,19 +2367,24 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
     // as versões guardadas nela.
     const assets = page.type === "assets"
       ? (page.items || []).flatMap((it) => [it, ...(it.history || [])])
-      : [{ url: page.imageUrl, publicId: page.imagePublicId }, ...(page.imageHistory || [])];
+      : [{ url: page.imageUrl, publicId: page.imagePublicId }, ...(page.imageHistory || []),
+         ...(page.image2 ? [page.image2, ...(page.image2.history || [])] : [])];
     for (const a of assets) if (a.url) window.API.removeStoryboardAsset(sb.id, a.url, a.publicId).catch(() => {});
   };
 
   const dropAsset = (a) => { if (a?.url) window.API.removeStoryboardAsset(sb.id, a.url, a.publicId).catch(() => {}); };
 
-  /* Aplica uma faixa nova na página, no formato que cada tipo de página usa. */
+  /* Aplica uma faixa nova na página, no formato que cada tipo de página usa.
+     Na cena, a vaga 0 é a imagem de sempre e a 1 é a segunda do compare. */
   const setSlot = (pageIdx, slotIdx, slot) => {
-    const page = sb.pages[pageIdx];
+    const page = sbRef.current.pages[pageIdx];
     if (page.type === "assets") {
       const items = [...(page.items || [])];
       items[slotIdx] = { id: items[slotIdx]?.id || sbUid("as_"), caption: items[slotIdx]?.caption || "", ...slot };
       changePage(pageIdx, { ...page, items: items.slice(0, 4) });
+    } else if (slotIdx === 1) {
+      changePage(pageIdx, { ...page, image2: { url: slot.url || "", publicId: slot.publicId || "",
+                            version: slot.version || 1, since: slot.since || null, history: slot.history || [] } });
     } else {
       changePage(pageIdx, { ...page, imageUrl: slot.url || "", imagePublicId: slot.publicId || "",
                             imageVersion: slot.version || 1, imageSince: slot.since || null,
@@ -2150,9 +2392,10 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
     }
   };
   const getSlot = (pageIdx, slotIdx) => {
-    const page = sb.pages[pageIdx];
+    const page = sbRef.current.pages[pageIdx];
     if (!page) return null;
-    return page.type === "assets" ? (page.items || [])[slotIdx] || null : sbSceneSlot(page);
+    if (page.type === "assets") return (page.items || [])[slotIdx] || null;
+    return slotIdx === 1 ? sbImage2Slot(page) : sbSceneSlot(page);
   };
 
   const movePage = (i, dir) => {
@@ -2197,8 +2440,10 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
      imagem gasta uma rodada e vira a próxima V. Para trocar a imagem SEM gastar
      rodada, remove-se a atual antes ("remover", ou "desfazer a V<n>" quando já
      há histórico) — a vaga fica vazia e o envio seguinte volta a ser V1. */
+  const envioEmCurso = React.useRef(false);
   const enviarImagem = async (pageIdx, slotIdx, file) => {
     if (!file || pageIdx < 0) return;
+    if (envioEmCurso.current) return addToast("Espere a imagem anterior terminar de subir.", "error");
     if (!/^image\//.test(file.type || "")) {
       return addToast("Isso não é uma imagem. Envie JPG, PNG, WEBP ou GIF.", "error");
     }
@@ -2206,6 +2451,8 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
     if (antes.url && (antes.version || 1) >= SB_MAX_VER) {
       return addToast(`Esta cena já usou as ${SB_ROUNDS} rodadas de alteração.`, "error");
     }
+    const pageId = sbRef.current.pages[pageIdx].id;
+    envioEmCurso.current = true;
     setEnviando(true);
     try {
       /* Reduz antes de subir. Uma foto de câmera tem muito mais pixel do que a
@@ -2213,14 +2460,17 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
          uma foto de 20MB simplesmente falhava. */
       const prep = await sbPrepararImagem(file);
       const { url, publicId } = await window.API.uploadStoryboardImage(sb.id, prep.arquivo);
+      /* A página pode ter mudado de lugar, ou saído, enquanto a imagem subia. */
+      const onde = sbRef.current.pages.findIndex((p) => p.id === pageId);
+      if (onde < 0) return dropAsset({ url, publicId });
       const novo = sbBumpSlot(antes, { url, publicId });
-      setSlot(pageIdx, slotIdx, novo);
+      setSlot(onde, slotIdx, novo);
       if (prep.reduzida) {
         addToast(`Imagem otimizada para o envio: ${sbMB(prep.de)} → ${sbMB(prep.para)} (${prep.largura}×${prep.altura}).`, "success");
       }
       if (novo.version > 1) addToast(`Nova versão enviada: esta cena está na V${novo.version}.`, "success");
     } catch (err) { addToast(err.error || "Falha no envio da imagem.", "error"); }
-    finally { setEnviando(false); }
+    finally { envioEmCurso.current = false; setEnviando(false); }
   };
 
   const onFile = (e) => {
@@ -2230,7 +2480,41 @@ const SBEditor = ({ sb: initial, onBack, onPatch, addToast, startInEdit = false,
   };
 
   /* Arrastou um arquivo para cima da página. Mesmo caminho do botão. */
-  const soltarArquivo = (pageIdx, slotIdx, file) => enviarImagem(pageIdx, slotIdx, file);
+  const soltarArquivo = async (pageIdx, slotIdx, file) => {
+    if (!Array.isArray(file)) return enviarImagem(pageIdx, slotIdx, file);
+    for (let k = 0; k < file.length; k++) await enviarImagem(pageIdx, slotIdx[k], file[k]);
+  };
+
+  /* Colar (Ctrl+V) uma imagem na página aberta. Vai para a vaga que falta; com
+     todas ocupadas, troca a última (a 2, no compare), gastando a rodada como
+     qualquer troca. Num campo de texto, texto copiado continua sendo texto —
+     o Word e o navegador põem os dois na área de transferência. */
+  const colar = (e) => {
+    const file = Array.from(e.clipboardData?.files || []).find((f) => /^image\//.test(f.type));
+    if (!file || roteiroAberto) return;
+    const t = e.target;
+    const emCampo = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA");
+    if (emCampo && e.clipboardData.getData("text/plain")) return;
+    const pg = sbRef.current.pages[current];
+    if (pg?.type === "scene") {
+      e.preventDefault();
+      return enviarImagem(current, pg.compare && pg.imageUrl ? 1 : 0, file);
+    }
+    if (pg?.type === "assets") {
+      e.preventDefault();
+      const n = (pg.items || []).length;
+      return n < 4 ? enviarImagem(current, n, file) : addToast("Esta página já tem 4 imagens.", "error");
+    }
+    addToast("Abra uma cena ou a página de assets para colar a imagem.", "error");
+  };
+  const colarRef = React.useRef(colar);
+  colarRef.current = colar;
+  React.useEffect(() => {
+    if (!editing) return;
+    const h = (e) => colarRef.current(e);
+    window.addEventListener("paste", h);
+    return () => window.removeEventListener("paste", h);
+  }, [editing]);
 
   /* Rede de segurança do arraste: um arquivo solto FORA de uma vaga faria o
      navegador abrir a imagem e sair do editor, levando junto o que ainda não
@@ -3064,6 +3348,22 @@ body.sb-appmode .admin-topbar{ display:none; }
 .sb-pagewrap.fluido .sb-field-row{ gap:7px; }
 .sb-pagewrap.fluido .sb-field-ico{ font-size:13px; width:17px; }
 .sb-pagewrap.fluido .sb-field-val{ font-size:14.5px; line-height:1.45; }
+/* compare no celular: o slider segue 16:9; na pilha cada imagem tem a sua */
+.sb-pagewrap.fluido .sb-p-scene.semtexto .sb-scene-img{ height:auto; }
+.sb-pagewrap.fluido .sb-scene-img.empilhada{ aspect-ratio:auto; }
+.sb-pagewrap.fluido .sb-scene-img.empilhada .sb-cmp{ position:relative; inset:auto; }
+.sb-pagewrap.fluido .sb-scene-img.empilhada .sb-cmp-lado{ flex:none; aspect-ratio:16/9; }
+.sb-pagewrap.fluido .sb-cmp-tag{ font-size:11px; padding:3px 8px; bottom:8px; }
+.sb-pagewrap.fluido .sb-cmp-lado.um .sb-cmp-tag, .sb-pagewrap.fluido .sb-cmp.pilha .sb-cmp-lado.dois .sb-cmp-tag{ left:8px; }
+.sb-pagewrap.fluido .sb-cmp.slider .sb-cmp-lado.dois .sb-cmp-tag{ right:8px; }
+.sb-pagewrap.fluido .sb-cmp-pega{ width:44px; height:44px; margin:-22px 0 0 -22px; font-size:18px; }
+/* no alto: a imagem é baixa, e as setas de página ocupam o meio e a base */
+.sb-pagewrap.fluido .sb-p-scene[class] .sb-cmp-pega{ top:22%; }
+.sb-pagewrap.fluido .sb-cmp-falta{ font-size:11px; padding:6px 10px; bottom:10px; }
+.sb-pagewrap.fluido .sb-p-scene.semtexto .sb-scene-box{ padding:12px 16px; flex-wrap:wrap; gap:10px; }
+.sb-pagewrap.fluido .sb-p-scene.semtexto .sb-logo-sm{ margin:0 0 0 auto; }
+.sb-pagewrap.fluido .sb-p-scene .sb-opc{ position:static; flex-wrap:wrap; margin-bottom:10px; gap:7px; }
+.sb-pagewrap.fluido .sb-opc button{ font-size:12.5px; }
 /* número e logo saem do canto absoluto e viram um rodapé de verdade */
 .sb-pagewrap.fluido .sb-logo-sm{ position:static; display:block; width:96px; margin:14px 0 0 auto; }
 .sb-pagewrap.fluido .sb-pageno{ right:12px; top:10px; font-size:11px; }
@@ -3473,6 +3773,64 @@ body.sb-appmode .admin-topbar{ display:none; }
 .sb-field-ico{ font-size:17px; width:26px; text-align:center; flex:none; padding-top:1px; }
 .sb-field-val{ flex:1; font-size:19px; font-style:italic; line-height:1.42; }
 .sb-ph{ color:#c2c2ca; font-style:italic; }
+
+/* cena sem textos: a imagem toma a moldura e sobra só a faixa do título */
+.sb-p-scene.semtexto .sb-scene-img{ height:${SB_PAGE_H - 88}px; }
+.sb-p-scene.semtexto .sb-scene-box{ padding:0 38px 0 52px; display:flex; align-items:center; gap:24px; }
+.sb-p-scene.semtexto .sb-scene-title{ margin:0; white-space:nowrap; }
+.sb-p-scene.semtexto .sb-logo-sm{ position:static; margin-left:auto; flex:none; }
+/* a imagem inteira, sem corte: numa comparação a borda também conta */
+.sb-scene-img img.sb-inteira{ object-fit:contain; }
+
+/* chaves da cena (na edição) e o modo do compare (para todos) */
+.sb-viewport.grade .sb-opc{ display:none; }
+.sb-opc{ display:flex; align-items:center; gap:10px; font-family:var(--font-sans,'Inter',system-ui,sans-serif); }
+.sb-p-scene:not(.semtexto) .sb-opc{ position:absolute; right:38px; top:26px; }
+.sb-opc button{ font:inherit; font-size:15px; cursor:pointer; white-space:nowrap; color:#55555f; background:#fff; border:1px solid #d3d3db; }
+.sb-opc-ch{ display:flex; align-items:center; gap:9px; padding:7px 14px 7px 9px; border-radius:20px; }
+.sb-opc-ch i{ position:relative; width:30px; height:18px; border-radius:10px; background:#c9c9d2; transition:background .15s; flex:none; }
+.sb-opc-ch i::after{ content:""; position:absolute; left:2px; top:2px; width:14px; height:14px; border-radius:50%; background:#fff; transition:transform .15s; }
+.sb-opc button.sb-opc-ch.on{ color:#101013; border-color:var(--accent,#2E86C1); }
+.sb-opc-ch.on i{ background:var(--accent,#2E86C1); }
+.sb-opc-ch.on i::after{ transform:translateX(12px); }
+.sb-opc-seg{ display:flex; }
+.sb-opc-seg button{ padding:7px 14px; border-radius:20px 0 0 20px; }
+.sb-opc-seg button + button{ border-radius:0 20px 20px 0; border-left:none; }
+.sb-opc .sb-opc-seg button.on{ background:#101013; border-color:#101013; color:#fff; }
+.sb-opc-campos{ display:flex; gap:4px; margin-left:-4px; }
+.sb-opc .sb-opc-campos button{ padding:7px 11px; border-radius:20px; border-style:dashed; color:#8a8a93; text-decoration:line-through; }
+.sb-opc .sb-opc-campos button.on{ border-style:solid; border-color:transparent; background:rgba(var(--accent-rgb),.13); color:#101013; text-decoration:none; }
+.sb-opc button:hover{ border-color:#101013; }
+.sb-opc button:focus-visible, .sb-cmp-pega:focus-visible{ outline:3px solid var(--accent,#2E86C1); outline-offset:2px; }
+
+/* compare */
+.sb-cmp{ position:absolute; inset:0; overflow:hidden; user-select:none; -webkit-user-select:none; }
+.sb-cmp-lado{ position:relative; background:#000; overflow:hidden; }
+.sb-cmp.slider{ cursor:ew-resize; touch-action:pan-y; }
+.sb-cmp.slider .sb-cmp-lado{ position:absolute; inset:0; }
+.sb-cmp.pilha{ display:flex; flex-direction:column; gap:6px; }
+.sb-cmp.pilha .sb-cmp-lado{ flex:1 1 0; min-height:0; }
+.sb-cmp-tag{ position:absolute; bottom:16px; padding:5px 12px; border-radius:7px; font-size:14px; letter-spacing:.04em;
+  background:rgba(0,0,0,.72); color:#fff; transition:opacity .15s; pointer-events:none; }
+.sb-cmp-lado.um .sb-cmp-tag{ left:20px; }
+.sb-cmp.slider .sb-cmp-lado.dois .sb-cmp-tag{ right:20px; }
+.sb-cmp.pilha .sb-cmp-lado.dois .sb-cmp-tag{ left:20px; }
+.sb-cmp-linha{ position:absolute; top:0; bottom:0; width:3px; margin-left:-1.5px; background:#fff; box-shadow:0 0 8px rgba(0,0,0,.6); pointer-events:none; }
+/* abaixo do meio: no meio ficam as setas de virar a página */
+.sb-cmp-pega{ position:absolute; top:74%; width:54px; height:54px; margin:-27px 0 0 -27px; padding:0; border:none; border-radius:50%;
+  background:#fff; color:#101013; font-size:22px; line-height:1; cursor:ew-resize; box-shadow:0 4px 18px rgba(0,0,0,.55); touch-action:pan-y; }
+/* com os textos a imagem é mais baixa, e as setas da folha ficam perto da base dela */
+.sb-p-scene:not(.semtexto) .sb-cmp-pega{ top:86%; }
+.sb-cmp-tools{ display:flex; align-items:center; gap:6px; }
+.sb-cmp-tools b{ color:#fff; font-size:12px; font-weight:600; background:rgba(0,0,0,.72); border-radius:7px; padding:6px 10px; white-space:nowrap; }
+.sb-scene-tools.duas{ flex-direction:column; align-items:flex-start; }
+.sb-cmp-falta{ position:absolute; left:50%; bottom:22px; transform:translateX(-50%); padding:9px 18px; border-radius:10px; font-size:16px;
+  background:rgba(0,0,0,.78); color:#fff; border:1px dashed rgba(255,255,255,.5); white-space:nowrap; pointer-events:none; }
+/* metade que vai receber a imagem solta */
+.sb-cmp-zona{ position:absolute; z-index:11; pointer-events:none; background:rgba(var(--accent-rgb),.38); top:0; bottom:0; left:0; width:50%; }
+.sb-cmp-zona.l1{ left:50%; }
+.sb-cmp-zona.pilha{ width:100%; height:50%; bottom:auto; }
+.sb-cmp-zona.pilha.l1{ left:0; top:50%; }
 
 /* edição in-place */
 .sb-edit{ background:rgba(var(--accent-rgb),.05); border:1px dashed rgba(var(--accent-rgb),.45); border-radius:4px; padding:2px 6px;

@@ -78,12 +78,17 @@ function form(file, nome) {
   const upCena = await api('POST', `/api/upload/storyboard/${ID}`, form('cena.png', 'cena.png'), true);
   check('sobe imagem de cena', upCena.status === 200 && !!upCena.data.url, JSON.stringify(upCena.data));
 
+  const upCena2 = await api('POST', `/api/upload/storyboard/${ID}`, form('capa.png', 'cena2.png'), true);
+  check('sobe a segunda imagem (compare)', upCena2.status === 200 && !!upCena2.data.url, JSON.stringify(upCena2.data));
+
   const upCapa = await api('POST', `/api/storyboards/${ID}/cover`, form('capa.png', 'capa.png'), true);
   check('sobe a capa', upCapa.status === 200 && !!upCapa.data.coverUrl, JSON.stringify(upCapa.data));
 
   // grava um deck com a imagem na cena
   const base = criado.data.pages.map(p => p.type === 'scene'
-    ? { ...p, imageUrl: upCena.data.url, imagePublicId: upCena.data.publicId || '', imageVersion: 1, imageSince: new Date().toISOString(), locucao: 'Locução da cena 1', visual: 'Plano aberto', sfx: 'Vento' }
+    ? { ...p, imageUrl: upCena.data.url, imagePublicId: upCena.data.publicId || '', imageVersion: 1, imageSince: new Date().toISOString(), locucao: 'Locução da cena 1', visual: 'Plano aberto', sfx: 'Vento',
+        textos: false, compare: true, compareMode: 'pilha',
+        image2: { url: upCena2.data.url, publicId: upCena2.data.publicId || '', version: 1, since: null, history: [] } }
     : p);
   const put = await api('PUT', `/api/storyboards/${ID}`, { cliente: 'ACME', projeto: 'FILME', categoria: 'Imersivo', produto: 'TORRE A', pages: base });
   check('grava o deck', put.status === 200, 'status ' + put.status);
@@ -177,6 +182,8 @@ function form(file, nome) {
   check('capa sobrevive', sb2 && sb2.coverUrl === upCapa.data.coverUrl, sb2 && sb2.coverUrl);
   check('texto da cena sobrevive', sb2 && sb2.pages.some(p => p.locucao === 'Locução da cena 1'));
   check('imagem da cena sobrevive', sb2 && sb2.pages.some(p => p.imageUrl === upCena.data.url));
+  check('compare e opções da cena sobrevivem', sb2 && sb2.pages.some(p => p.compare === true && p.textos === false
+    && p.compareMode === 'pilha' && p.image2 && p.image2.url === upCena2.data.url));
   const arq = await fetch(BASE + upCena.data.url);
   check('o arquivo da cena ainda é servido', arq.status === 200, 'status ' + arq.status);
 
@@ -203,12 +210,15 @@ function form(file, nome) {
   console.log('\n── 7. Apagar limpa o armazenamento ───────────────────────');
   const capaFisica = path.join(DIR, upCapa.data.coverUrl.replace(/^\//, ''));
   const cenaFisica = path.join(DIR, upCena.data.url.replace(/^\//, ''));
+  const cena2Fisica = path.join(DIR, upCena2.data.url.replace(/^\//, ''));
+  check('segunda imagem existe antes de apagar', fs.existsSync(cena2Fisica));
   check('arquivos existem antes de apagar', fs.existsSync(capaFisica) && fs.existsSync(cenaFisica));
   const del = await api('DELETE', `/api/storyboards/${ID}`);
   check('apaga o storyboard', del.status === 204, 'status ' + del.status);
   await new Promise(r => setTimeout(r, 600));
   check('capa saiu do armazenamento', !fs.existsSync(capaFisica));
   check('imagem da cena saiu do armazenamento', !fs.existsSync(cenaFisica));
+  check('segunda imagem saiu do armazenamento', !fs.existsSync(cena2Fisica));
 
   await stop();
   console.log('\n══════════════════════════════════════════════════════════');
